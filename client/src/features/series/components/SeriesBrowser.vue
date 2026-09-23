@@ -28,6 +28,7 @@ import SeriesIndexTable from './SeriesIndexTable.vue'
 import SeriesStatusTabs from './SeriesStatusTabs.vue'
 import SeriesVolumeLegend from './SeriesVolumeLegend.vue'
 import { onAppResumed } from '@/components/sidebar/useAppResume'
+import { onSeriesFollowChangedWhileAway } from '../composables/useSeriesFollowChanges'
 import { useSeriesList } from '../composables/useSeriesList'
 import { groupSeries } from '../lib/series-grouping'
 import { seriesLocation } from '../lib/series-location'
@@ -358,9 +359,12 @@ onActivated(async () => {
   }
 })
 
-onAppResumed(() => {
+function refreshLoadedList() {
   if (initialLoadComplete.value) void refresh()
-})
+}
+
+onAppResumed(refreshLoadedList)
+onSeriesFollowChangedWhileAway(refreshLoadedList)
 
 const stopListening = onBooksChanged(() => {
   changedWhileAway = true

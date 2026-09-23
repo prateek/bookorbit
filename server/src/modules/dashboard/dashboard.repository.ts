@@ -6,7 +6,16 @@ import { BOOK_FORMATS, compareSeriesIndices, isAudioFormat, parseSeriesIndex, ty
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
 import * as schema from '../../db/schema';
-import { audiobookProgress, bookFiles, bookMetadata, books, bookSeries, readingProgress, userBookStatus } from '../../db/schema';
+import {
+  audiobookProgress,
+  bookFiles,
+  bookMetadata,
+  books,
+  bookSeries,
+  readingProgress,
+  userBookStatus,
+  userUnfollowedSeries,
+} from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { excludeAudioOnlyBooks } from '../../common/utils/audio-only-book-sql.utils';
 import { seriesIndexSortKey, seriesOrderRank, seriesReadingOrderBy, seriesVolumeSortKey } from '../../common/utils/series-index-sql.utils';
@@ -132,6 +141,14 @@ function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
   return options.excludeAudioOnly ? [excludeAudioOnlyBooks()] : [];
 }
 
+/** Keeps books of a series the user unfollowed off a shelf. A book outside any series always passes. */
+function notInUnfollowedSeries(userId: number): SQL {
+  return sql`not exists (
+    select 1 from ${userUnfollowedSeries}
+    where ${userUnfollowedSeries.userId} = ${userId} and ${userUnfollowedSeries.seriesId} = ${bookMetadata.seriesId}
+  )`;
+}
+
 @Injectable()
 export class DashboardRepository {
   private readonly randomIdBounds = new Map<string, { minId: number; maxId: number; expiresAt: number }>();
@@ -140,6 +157,7 @@ export class DashboardRepository {
 
   async findRecentlyAddedBookIds(
     accessibleLibraryIds: number[],
+    userId: number,
     limit: number,
     contentFilters?: ContentFilterRules,
     options: ScrollerSelectionOptions = {},
@@ -149,7 +167,8 @@ export class DashboardRepository {
     const rows = await this.db
       .select({ id: books.id })
       .from(books)
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), ...cfClauses, ...selectionClauses(options)))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .where(and(inArray(books.libraryId, accessibleLibraryIds), notInUnfollowedSeries(userId), ...cfClauses, ...selectionClauses(options)))
       .orderBy(desc(books.addedAt), desc(books.id))
       .limit(limit);
 
@@ -166,6 +185,7 @@ export class DashboardRepository {
    */
   async findRecentlyAddedGroups(
     accessibleLibraryIds: number[],
+    userId: number,
     limit: number,
     contentFilters?: ContentFilterRules,
     stackIssues = false,
@@ -199,6 +219,7 @@ export class DashboardRepository {
             inArray(books.libraryId, accessibleLibraryIds),
             cursor ? sql`(${books.addedAt}, ${books.id}) < (${cursor.addedAtKey}::timestamptz, ${cursor.id}::integer)` : undefined,
             excludedSeriesIds.length > 0 ? or(isNull(bookMetadata.seriesId), notInArray(bookMetadata.seriesId, excludedSeriesIds)) : undefined,
+            notInUnfollowedSeries(userId),
             ...cfClauses,
           ),
         )
@@ -214,7 +235,7 @@ export class DashboardRepository {
     }
 
     const groups = groupRecentlyAddedRows(rows, limit, stackIssues);
-    return this.withSeriesDropSummaries(groups, rows, accessibleLibraryIds, cfClauses);
+    return this.withSeriesDropSummaries(groups, rows, accessibleLibraryIds, userId, cfClauses);
   }
 
   /**
@@ -227,6 +248,7 @@ export class DashboardRepository {
     groups: RecentlyAddedGroup[],
     rows: RecentlyAddedPageRow[],
     accessibleLibraryIds: number[],
+    userId: number,
     cfClauses: SQL[],
   ): Promise<RecentlyAddedGroup[]> {
     const seriesIds = new Set(groups.flatMap((group) => (group.seriesId == null || group.magazineName !== null ? [] : [group.seriesId])));
@@ -256,7 +278,7 @@ export class DashboardRepository {
       [...seriesReadingOrderBy(bookMetadata, bookMetadata.publishedDate, 'DESC'), sql`${books.addedAt} desc`, sql`${books.id} desc`],
       sql`, `,
     );
-    const filters = and(inArray(books.libraryId, accessibleLibraryIds), ...cfClauses);
+    const filters = and(inArray(books.libraryId, accessibleLibraryIds), notInUnfollowedSeries(userId), ...cfClauses);
 
     const result = await this.db.execute<RecentlyAddedSeriesSummaryRow>(sql`
       with drop_windows(series_id, window_start) as (
@@ -298,13 +320,21 @@ export class DashboardRepository {
    * asking and the library widget already answers. A recency shelf is only interesting for how
    * much is new, so this counts the window and clients label it as one.
    */
-  async countBooksAddedThisMonth(accessibleLibraryIds: number[], contentFilters?: ContentFilterRules): Promise<number> {
+  async countBooksAddedThisMonth(accessibleLibraryIds: number[], userId: number, contentFilters?: ContentFilterRules): Promise<number> {
     if (accessibleLibraryIds.length === 0) return 0;
     const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
     const rows = await this.db
       .select({ value: sql<number>`count(*)::int` })
       .from(books)
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), gte(books.addedAt, sql`date_trunc('month', now())`), ...cfClauses));
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .where(
+        and(
+          inArray(books.libraryId, accessibleLibraryIds),
+          gte(books.addedAt, sql`date_trunc('month', now())`),
+          notInUnfollowedSeries(userId),
+          ...cfClauses,
+        ),
+      );
 
     return rows[0]?.value ?? 0;
   }
@@ -585,6 +615,7 @@ export class DashboardRepository {
         where ${books.libraryId} in (${libraryIdList})
           and ${books.status} = 'present'
 	          and ${bookMetadata.seriesId} is not null
+          and ${notInUnfollowedSeries(userId)}
           ${filterSql}
       ),
       -- A volume counts as read, started or untouched by its whole work: finishing the audiobook
@@ -731,6 +762,7 @@ export class DashboardRepository {
       hasNoProgress,
       hasNoExcludedReadStatus,
       opensSeriesOfBooks,
+      this.notInUnfollowedSeriesByBookId(userId),
       ...cfClauses,
       ...selectionClauses(options),
     )!;
@@ -758,6 +790,17 @@ export class DashboardRepository {
     }
 
     return [...sampledIds, ...fallbackRows.map((row) => row.id)].slice(0, limit);
+  }
+
+  /** {@link notInUnfollowedSeries} for queries over `books` alone, correlated by book id. */
+  private notInUnfollowedSeriesByBookId(userId: number): SQL {
+    return sql`not exists (
+      select 1
+      from ${bookMetadata} unfollowed_meta
+      inner join ${userUnfollowedSeries} on ${userUnfollowedSeries.seriesId} = unfollowed_meta.series_id and ${userUnfollowedSeries.userId} = ${userId}
+      where unfollowed_meta.book_id = ${books.id}
+      offset 0
+    )`;
   }
 
   /**

@@ -65,7 +65,7 @@ describe('DashboardRepository', () => {
     const db = { select: vi.fn(), execute: vi.fn() };
     const repo = new DashboardRepository(db as never);
 
-    await expect(repo.findRecentlyAddedBookIds([], 20)).resolves.toEqual([]);
+    await expect(repo.findRecentlyAddedBookIds([], 1, 20)).resolves.toEqual([]);
     await expect(repo.findContinueReadingBookIds([], 1, 20)).resolves.toEqual([]);
     await expect(repo.findContinueListeningBookIds([], 1, 20)).resolves.toEqual([]);
     await expect(repo.findWantToReadBookIds([], 1, 20)).resolves.toEqual([]);
@@ -80,10 +80,13 @@ describe('DashboardRepository', () => {
     const db = { select: vi.fn().mockReturnValue(listChain) };
     const repo = new DashboardRepository(db as never);
 
-    const result = await repo.findRecentlyAddedBookIds([10], 2);
+    const result = await repo.findRecentlyAddedBookIds([10], 3, 2);
 
     expect(result).toEqual([5, 2]);
     expect(listChain.limit).toHaveBeenCalledWith(2);
+    const where = compileSql(listChain.where.mock.calls[0]?.[0]);
+    expect(where).toContain('not exists ( select 1 from "user_unfollowed_series"');
+    expect(collectValues(listChain.where.mock.calls[0]?.[0])).toContain(3);
   });
 
   it('groups recently added rows by series and orders each group by series index', () => {
@@ -141,7 +144,7 @@ describe('DashboardRepository', () => {
     const db = { select: vi.fn().mockReturnValueOnce(firstChain).mockReturnValueOnce(secondChain), execute: vi.fn() };
     const repo = new DashboardRepository(db as never);
 
-    const groups = await repo.findRecentlyAddedGroups([10], 2, undefined, true);
+    const groups = await repo.findRecentlyAddedGroups([10], 3, 2, undefined, true);
 
     expect(groups.map(({ bookId, bookCount }) => [bookId, bookCount])).toEqual([
       [900, 1],
@@ -169,7 +172,7 @@ describe('DashboardRepository', () => {
     };
     const repo = new DashboardRepository(db as never);
 
-    const groups = await repo.findRecentlyAddedGroups([10], 2);
+    const groups = await repo.findRecentlyAddedGroups([10], 3, 2);
     const secondWhere = compileSql(secondChain.where.mock.calls[0]?.[0]);
 
     expect(groups.map((group) => [group.bookId, group.bookIds.length])).toEqual([
@@ -179,6 +182,7 @@ describe('DashboardRepository', () => {
     expect(firstChain.limit).toHaveBeenCalledWith(100);
     expect(secondWhere).toContain('::timestamptz');
     expect(secondWhere).toContain('not in');
+    expect(compileSql(firstChain.where.mock.calls[0]?.[0])).toContain('"user_unfollowed_series"."series_id" = "book_metadata"."series_id"');
     expect(collectValues(secondChain.where.mock.calls[0]?.[0])).toEqual(expect.arrayContaining(['2026-01-01 00:59:00.123456+00', 4]));
   });
 
@@ -202,7 +206,7 @@ describe('DashboardRepository', () => {
     };
     const repo = new DashboardRepository(db as never);
 
-    const groups = await repo.findRecentlyAddedGroups([10], 20);
+    const groups = await repo.findRecentlyAddedGroups([10], 3, 20);
 
     expect(groups.map(({ bookId, seriesId, bookCount, lastBookId }) => ({ bookId, seriesId, bookCount, lastBookId }))).toEqual([
       { bookId: 5001, seriesId: 4, bookCount: 600, lastBookId: 5600 },
@@ -219,9 +223,10 @@ describe('DashboardRepository', () => {
     expect(summarySql).toContain('count(*) over (partition by "book_metadata"."series_id")');
     expect(summarySql).toContain('"books"."added_at" >= drop_windows.window_start');
     expect(summarySql).toContain('"book_metadata"."published_date" ASC NULLS LAST');
+    expect(summarySql).toContain('"user_unfollowed_series"');
     expect(summarySql).toMatch(/order by "book_metadata"."series_id", \(CASE WHEN "book_metadata"."series_unit" IN/);
     expect(collectValues(summaryQuery)).toEqual(
-      expect.arrayContaining([4, '2026-01-01 12:00:59.100000+00', '2026-01-01 12:00:59.900000+00', '24 hours', 10]),
+      expect.arrayContaining([4, '2026-01-01 12:00:59.100000+00', '2026-01-01 12:00:59.900000+00', '24 hours', 10, 3]),
     );
   });
 
@@ -230,7 +235,7 @@ describe('DashboardRepository', () => {
     const db = { select: vi.fn().mockReturnValue(listChain), execute: vi.fn() };
     const repo = new DashboardRepository(db as never);
 
-    await expect(repo.findRecentlyAddedGroups([10], 20)).resolves.toHaveLength(1);
+    await expect(repo.findRecentlyAddedGroups([10], 3, 20)).resolves.toHaveLength(1);
     expect(db.execute).not.toHaveBeenCalled();
   });
 
@@ -409,12 +414,15 @@ describe('DashboardRepository', () => {
     expect(queryText).toMatch(
       /case when exists \( select 1 from "book_metadata" issue_metadata inner join "book_series" issue_series on issue_series\.id = issue_metadata\.series_id where issue_metadata\.book_id = "books"\."id" and issue_series\.kind = 'periodical' offset 0 \) then false else not exists \( select 1 from "book_metadata" candidate_metadata .*? offset 0 \) end/,
     );
-    expect(queryText.match(/offset 0/g)).toHaveLength(8);
+    expect(queryText.match(/offset 0/g)).toHaveLength(10);
     expect(queryText).not.toContain('left join "user_book_status"');
     expect(queryText).toContain('where forward_candidate.id is null');
     expect(queryText).toContain('order by "books"."id" desc');
     expect(queryText).toContain('earlier_metadata.series_index is not distinct from candidate_metadata.series_index');
     expect(queryText).toContain("coalesce(earlier_metadata.published_date, 'infinity'::date)");
+    expect(queryText).toContain('inner join "user_unfollowed_series" on "user_unfollowed_series"."series_id" = unfollowed_meta.series_id');
+    expect(queryText).toContain('where unfollowed_meta.book_id = "books"."id"');
+    expect(collectValues(db.execute.mock.calls[0]?.[0])).toContain(7);
     expect(Math.random).toHaveBeenCalledTimes(9);
   });
 
@@ -523,6 +531,11 @@ describe('DashboardRepository', () => {
 
     expect(result).toEqual([17, 4]);
     expect(db.execute).toHaveBeenCalledTimes(1);
+    const query = new PgDialect().sqlToQuery(db.execute.mock.calls[0]?.[0] as SQL);
+    expect(query.sql.replaceAll(/\s+/g, ' ')).toContain(
+      'not exists ( select 1 from "user_unfollowed_series" where "user_unfollowed_series"."user_id" = $',
+    );
+    expect(query.params).toContain(55);
   });
 
   it('offers only up-next volumes with no read status, unread or want to read, gated after the series window', async () => {

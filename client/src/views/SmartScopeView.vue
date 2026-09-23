@@ -27,6 +27,7 @@ import { useSmartScopeKoboSync } from '@/features/smart-scope/composables/useSma
 import { usePageTitle } from '@/composables/usePageTitle'
 import { entityCount } from '@/lib/entity-count'
 import { cn } from '@/lib/utils'
+import { filterUsesSeriesFollowing, onSeriesFollowChangedWhileAway } from '@/features/series/composables/useSeriesFollowChanges'
 import { normalizeCoverAspectRatio, type CoverAspectRatio, type GroupRule, type SortSpec } from '@bookorbit/types'
 
 const { t } = useI18n()
@@ -157,6 +158,12 @@ function closeShare() {
 
 onMounted(async () => {
   await retrySmartScopeLoad()
+})
+
+onSeriesFollowChangedWhileAway(() => {
+  if (!filterUsesSeriesFollowing(smartScope.value?.filter)) return
+  page.resetBooks()
+  page.refreshBuckets()
 })
 
 async function retrySmartScopeLoad() {

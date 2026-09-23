@@ -6,6 +6,7 @@ import type {
   SeriesContinueTarget,
   SeriesDetail,
   SeriesKindCounts,
+  SeriesFollowResponse,
   SeriesMarkReadResponse,
   SeriesNextBookResponse,
   SeriesPage,
@@ -168,6 +169,7 @@ export class SeriesService {
         firstYear: row.firstYear,
         lastYear: row.lastYear,
         ...magazines.get(row.id),
+        following: row.following,
       };
     });
 
@@ -270,6 +272,7 @@ export class SeriesService {
         const allLibraryIds = await this.resolveLibraryIds(user);
         const existsInAnyLibrary = await loadDetail(allLibraryIds);
         if (existsInAnyLibrary) {
+          const unfollowedIds = await this.seriesRepo.findUnfollowedSeriesIds(user.id, [seriesId]);
           const emptyInfo: SeriesDetail = {
             id: existsInAnyLibrary.id,
             name: existsInAnyLibrary.name,
@@ -293,6 +296,7 @@ export class SeriesService {
             latestIssue: null,
             readingIssue: null,
             next: null,
+            following: !unfollowedIds.has(seriesId),
           };
           return { items: [], total: 0, page, size, seriesInfo: emptyInfo };
         }
@@ -302,7 +306,7 @@ export class SeriesService {
 
     const isMagazine = detail.kind === 'periodical';
     const contentFilters = user.isSuperuser ? undefined : user.contentFilters;
-    const [bookPage, continueRow] = await Promise.all([
+    const [bookPage, continueRow, unfollowedIds] = await Promise.all([
       this.seriesRepo.findBookIds({
         seriesId,
         kind: detail.kind,
@@ -329,6 +333,7 @@ export class SeriesService {
             formats: [...READER_OPENABLE_FORMATS],
             contentFilters,
           }),
+      this.seriesRepo.findUnfollowedSeriesIds(user.id, [seriesId]),
     ]);
     const members = detail.members ?? [];
     // A series with nothing classified keeps exactly the gaps it always had.
@@ -417,6 +422,7 @@ export class SeriesService {
       next: toContinueTarget(continueRow),
       // Only the first page of a listing draws them; a year's panel and later pages ask for issues alone.
       ...(isMagazine && page === 0 && dto.year === undefined ? await this.magazineService.findPageIssues(user, seriesId, listedLibraryIds) : {}),
+      following: !unfollowedIds.has(seriesId),
     };
 
     return {
@@ -508,6 +514,27 @@ export class SeriesService {
   private async resolveSeriesPageLibraryIds(user: RequestUser, scopedLibraryId?: number): Promise<number[]> {
     const libraryIds = await this.resolveLibraryIds(user, scopedLibraryId);
     return scopedLibraryId ? libraryIds : withoutHiddenLibraries(libraryIds, user, 'series');
+  }
+
+  /**
+   * Follows or unfollows a series for this user. Only series the user can see are accepted, so
+   * the endpoint cannot be used to probe which series exist in libraries they cannot open.
+   */
+  async setFollowing(user: RequestUser, seriesId: number, following: boolean): Promise<SeriesFollowResponse> {
+    const startedAt = Date.now();
+    const libraryIds = await this.resolveLibraryIds(user);
+    const visible = await this.seriesRepo.isSeriesVisible({
+      seriesId,
+      libraryIds,
+      contentFilters: user.isSuperuser ? undefined : user.contentFilters,
+    });
+    if (!visible) throw new NotFoundException('Series not found');
+
+    await this.seriesRepo.setFollowing(user.id, seriesId, following);
+    this.logger.log(
+      `[series.set_following] [end] seriesId=${seriesId} userId=${user.id} following=${following} durationMs=${Date.now() - startedAt} - series follow state updated`,
+    );
+    return { seriesId, following };
   }
 
   private async resolveLibraryIds(user: RequestUser, scopedLibraryId?: number): Promise<number[]> {

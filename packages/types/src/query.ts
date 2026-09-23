@@ -29,6 +29,7 @@ import type { CommunityRatingProviderKey } from "./metadata-fetch";
  * - `lockStatus` - derived from `book_metadata.locked_fields` (non-empty array = locked)
  * - `seriesStatus` - `isUpNext` is computed per-user: "up next in series" (next unstarted book whose earlier series entries are all finished);
  *   `hasGaps` matches books in a series the Series page lists under Gaps, judged over the books the query can see
+ * - `seriesFollowing` - per-user: `isFalse` matches books in a series the user unfollowed, `isTrue` matches every other book
  * - `cawpileScore`, `cawpileKind`, `cawpileC` ... `cawpileE` (`CAWPILE_RULE_FIELDS`) - the requesting reader's book-level
  *   CAWPILE rating in `user_book_ratings` (per-user): the score as `cawpile_score_tenths`, the kind as `cawpile_variant`, and
  *   one slot's score each, matching both kinds; a book without a rating is empty and matches no comparison
@@ -80,7 +81,8 @@ export type StaticRuleField =
   | "cover"
   | "audioCover"
   | "lockStatus"
-  | "seriesStatus";
+  | "seriesStatus"
+  | "seriesFollowing";
 
 /**
  * A user-defined custom metadata field, referenced by its numeric id.
@@ -174,6 +176,7 @@ export const FIELD_OPERATORS: Record<StaticRuleField, RuleOperator[]> = {
   audioCover: ["isMissing", "isPresent"],
   lockStatus: ["isLocked", "isUnlocked"],
   seriesStatus: ["isUpNext", "hasGaps"],
+  seriesFollowing: ["isTrue", "isFalse"],
 };
 
 export const RULE_FIELDS = Object.keys(FIELD_OPERATORS) as StaticRuleField[];

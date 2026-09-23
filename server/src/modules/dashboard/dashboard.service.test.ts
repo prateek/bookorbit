@@ -117,7 +117,7 @@ describe('DashboardService', () => {
     await expect(service.getScrollerBookIds(ScrollerType.RECENTLY_ADDED, user, 12)).resolves.toEqual([5]);
 
     expect(dashboardRepo.findUpNextInSeriesBookIds).toHaveBeenCalledWith([10], 8, 50, EMPTY_CONTENT_FILTER_RULES, { excludeAudioOnly: true });
-    expect(dashboardRepo.findRecentlyAddedBookIds).toHaveBeenCalledWith([10], 12, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.findRecentlyAddedBookIds).toHaveBeenCalledWith([10], 8, 12, EMPTY_CONTENT_FILTER_RULES, {});
   });
 
   it('selects smart-scope shelf ids through the id-only scope query with the narrowing', async () => {
@@ -163,7 +163,7 @@ describe('DashboardService', () => {
 
     await service.getScroller(ScrollerType.RECENTLY_ADDED, user, 20);
 
-    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([200], 20, EMPTY_CONTENT_FILTER_RULES, false);
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([200], 5, 20, EMPTY_CONTENT_FILTER_RULES, false);
   });
 
   it('returns empty list when user has no accessible libraries', async () => {
@@ -199,9 +199,9 @@ describe('DashboardService', () => {
 
     const result = await service.getScroller(ScrollerType.RECENTLY_ADDED, user, 0);
 
-    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([100, 200], 1, EMPTY_CONTENT_FILTER_RULES, false);
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([100, 200], 5, 1, EMPTY_CONTENT_FILTER_RULES, false);
     expect(bookReadService.findCardsByBookIds).toHaveBeenCalledWith([9, 3], 5);
-    expect(dashboardRepo.countBooksAddedThisMonth).toHaveBeenCalledWith([100, 200], EMPTY_CONTENT_FILTER_RULES);
+    expect(dashboardRepo.countBooksAddedThisMonth).toHaveBeenCalledWith([100, 200], 5, EMPTY_CONTENT_FILTER_RULES);
     expect(result.books.map((card) => card.id)).toEqual([9, 3]);
     expect(result.books[0]?.readStatus?.status).toBe('reading');
   });
@@ -374,7 +374,7 @@ describe('DashboardService', () => {
 
     const { items } = await service.getScrollers({ items: [{ id: 'recent', type: 'recently-added', limit: 20, stackIssues: true }] }, user);
 
-    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([10], 20, EMPTY_CONTENT_FILTER_RULES, true);
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([10], 8, 20, EMPTY_CONTENT_FILTER_RULES, true);
     expect(items[0]?.books[0]?.collapsedSeries).toBeFalsy();
     expect(dashboardRepo.findRecentlyAddedBookIds).not.toHaveBeenCalled();
     expect(items[0]?.books.map((book) => book.id)).toEqual([9, 3]);
@@ -399,7 +399,7 @@ describe('DashboardService', () => {
     );
 
     expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledOnce();
-    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([11], 20, EMPTY_CONTENT_FILTER_RULES, false);
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([11], 8, 20, EMPTY_CONTENT_FILTER_RULES, false);
     expect(smartScopeService.executeSmartScopeBookIds).toHaveBeenCalledWith(7, user, 20, [11]);
     expect(bookReadService.findCardsByBookIds).not.toHaveBeenCalled();
   });

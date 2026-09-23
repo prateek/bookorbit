@@ -1303,6 +1303,13 @@
       "when": 1797133593097,
       "tag": "0185_mobile-serial-fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "7",
+      "when": 1797133593098,
+      "tag": "0186_add_user_unfollowed_series",
+      "breakpoints": true
     }
   ]
 }

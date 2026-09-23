@@ -7687,7 +7687,8 @@
         "audioCover": "Audiobook Cover",
         "lockStatus": "Lock Status",
         "seriesStatus": "Series Status",
-        "cawpileKind": "CAWPILE kind"
+        "cawpileKind": "CAWPILE kind",
+        "seriesFollowing": "Series Followed"
       },
       "operators": {
         "contains": "contains",
@@ -17099,6 +17100,7 @@
     "booksAdded": "{count, plural, one {# new book added} other {# new books added}}"
   },
   "series": {
+    "unfollowed": "Unfollowed",
     "completion": {
       "readOfTotal": "{read} of {total} read ({percentage}%)"
     },
@@ -17186,6 +17188,11 @@
       "markAllReadConfirm": "{count, plural, one {Mark the # book in this series as read?} other {Mark all # books in this series as read?}}",
       "markedRead": "Marked as read",
       "markReadError": "Could not mark the series as read",
+      "follow": "Follow series",
+      "unfollow": "Unfollow series",
+      "unfollowedToast": "Unfollowed. New chapters stay off your shelves and out of your push notifications.",
+      "followedToast": "Following this series again",
+      "followError": "Could not update whether you follow this series",
       "allChaptersRead": "Everything in this series is read",
       "jumpToNextUnread": "Jump to next unread",
       "sortAndFilter": "Sort and filter",

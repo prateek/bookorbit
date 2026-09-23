@@ -7,6 +7,7 @@ import SeriesGridCard from './SeriesGridCard.vue'
 const series: SeriesSummary = {
   id: 4,
   name: 'Discworld',
+  following: true,
   bookCount: 3,
   readCount: 1,
   readingCount: 0,

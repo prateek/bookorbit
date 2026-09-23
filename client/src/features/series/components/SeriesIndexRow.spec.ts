@@ -7,6 +7,7 @@ import SeriesIndexRow from './SeriesIndexRow.vue'
 const base: SeriesSummary = {
   id: 9,
   name: 'Harbor of Lanterns',
+  following: true,
   bookCount: 30,
   readCount: 22,
   readingCount: 1,
