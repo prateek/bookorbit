@@ -127,7 +127,7 @@ describe('DiscoverRow', () => {
     expect(wrapper.get('[data-testid="carousel"]').text()).toBe('3')
   })
 
-  it('leaves the open book out of "More in series"', async () => {
+  it('keeps the open book in "More in series" and reports the window around it', async () => {
     mocks.api.mockImplementation(async (url) =>
       response(
         url.endsWith('/series-books')
@@ -141,6 +141,15 @@ describe('DiscoverRow', () => {
     const wrapper = mountRow({ seriesName: 'Dune' })
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="carousel"]').text()).toBe('1')
+    expect(wrapper.get('[data-testid="carousel"]').text()).toBe('2')
+    expect(wrapper.emitted('series-books')?.at(-1)?.[0]).toHaveLength(2)
+  })
+
+  it('hides the series tab when the window holds only the open book', async () => {
+    mocks.api.mockImplementation(async (url) => response(url.endsWith('/series-books') ? [{ id: 7, title: 'Dune' }] : []))
+    const wrapper = mountRow({ seriesName: 'Dune' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="discover-pill-series"]').exists()).toBe(false)
   })
 })

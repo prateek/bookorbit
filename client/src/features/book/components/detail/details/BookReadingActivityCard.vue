@@ -69,6 +69,8 @@ const lastReadLabel = computed(() => {
 const latestProgress = computed(() => Math.min(100, Math.max(0, props.stats?.latestEndProgress ?? 0)))
 const finished = computed(() => props.status === 'read' || props.status === 'skimmed')
 const state = computed<'done' | 'reading' | 'none'>(() => (finished.value ? 'done' : hasActivity.value ? 'reading' : 'none'))
+/** Marked by hand as under way or given up, which counts as started even with no session recorded. */
+const markedStarted = computed(() => props.status != null && ['reading', 'rereading', 'on_hold', 'abandoned'].includes(props.status))
 const percentRead = computed(() => Math.round(latestProgress.value))
 
 const startedLabel = computed(() => shortDate(props.dates.startedAt))
@@ -84,12 +86,11 @@ const headline = computed(() => {
     }
     return skimmed ? t('book.detail.details.reading.skimmed') : t('book.detail.details.reading.finished')
   }
-  if (state.value === 'reading') {
-    if (props.status === 'rereading') return t('book.readStatus.rereading')
-    if (props.status === 'on_hold') return t('book.readStatus.onHold')
-    if (props.status === 'abandoned') return t('book.readStatus.abandoned')
-    return t('book.readStatus.reading')
-  }
+  if (props.status === 'rereading') return t('book.readStatus.rereading')
+  if (props.status === 'on_hold') return t('book.readStatus.onHold')
+  if (props.status === 'abandoned') return t('book.readStatus.abandoned')
+  if (state.value === 'reading' || props.status === 'reading') return t('book.readStatus.reading')
+  if (props.status === 'want_to_read') return t('book.readStatus.wantToRead')
   return t('book.detail.details.readingNotStarted')
 })
 
@@ -124,7 +125,8 @@ const summary = computed(() => {
   if (state.value === 'reading') {
     return started ? t('book.detail.details.reading.startedOn', { date: started }) : t('book.detail.details.reading.startNotSet')
   }
-  return started ? t('book.detail.details.reading.startedOn', { date: started }) : t('book.detail.details.reading.notStartedHint')
+  if (started) return t('book.detail.details.reading.startedOn', { date: started })
+  return markedStarted.value ? t('book.detail.details.reading.startNotSet') : t('book.detail.details.reading.notStartedHint')
 })
 
 /** A finished book opened again after the finish date shows where the new read has got to. */

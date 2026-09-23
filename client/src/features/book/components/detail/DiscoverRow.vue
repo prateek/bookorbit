@@ -44,6 +44,8 @@ const emit = defineEmits<{
   'add-edition': []
   'make-main-edition': [bookId: number]
   'remove-edition': [bookId: number]
+  /** The series window around this book, current book included, in reading order. */
+  'series-books': [books: SeriesBookRecommendation[]]
 }>()
 
 const { t } = useI18n()
@@ -69,14 +71,10 @@ const activeCarouselRef = computed(() => {
   return similarCarouselRef.value
 })
 
-// A magazine shows the issues around the open one, so the open one stays in and the shelf starts at it.
 const isMagazine = computed(() => seriesBooks.value.some((b) => b.issue))
-const filteredSeriesBooks = computed(() => {
-  const others = seriesBooks.value.filter((b) => b.id !== props.bookId)
-  return isMagazine.value && others.length > 0 ? seriesBooks.value : others
-})
+const hasOtherSeriesBooks = computed(() => seriesBooks.value.some((b) => b.id !== props.bookId))
 
-const excludeFromSimilar = computed(() => [...filteredSeriesBooks.value.map((b) => b.id), ...authorBooks.value.map((b) => b.id)])
+const excludeFromSimilar = computed(() => [...seriesBooks.value.map((b) => b.id), ...authorBooks.value.map((b) => b.id)])
 
 const filteredSimilar = computed(() => {
   const excluded = new Set(excludeFromSimilar.value)
@@ -84,7 +82,7 @@ const filteredSimilar = computed(() => {
 })
 
 function booksForSection(section: FetchedSection) {
-  if (section === 'series') return filteredSeriesBooks.value
+  if (section === 'series') return hasOtherSeriesBooks.value ? seriesBooks.value : []
   if (section === 'author') return authorBooks.value
   return filteredSimilar.value
 }
@@ -94,7 +92,7 @@ function booksForSection(section: FetchedSection) {
 const availablePills = computed<Section[]>(() => {
   const pills: Section[] = []
   if (hasEditions.value) pills.push('editions')
-  if (filteredSeriesBooks.value.length > 0) pills.push('series')
+  if (hasOtherSeriesBooks.value) pills.push('series')
   if (authorBooks.value.length > 0) pills.push('author')
   if (filteredSimilar.value.length > 0) pills.push('similar')
   return pills
@@ -211,6 +209,8 @@ watch(hasEditions, (has) => {
     activeSection.value = (['series', 'author', 'similar'] as const).find((s) => booksForSection(s).length > 0) ?? null
   }
 })
+
+watch(seriesBooks, (books) => emit('series-books', books))
 
 const hasAnyContent = computed(() => availablePills.value.length > 0 || Object.values(loading.value).some(Boolean))
 const editionCount = computed(() => formatNumber(props.editions.length))
