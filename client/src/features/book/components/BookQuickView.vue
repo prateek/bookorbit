@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { BookOpen, ExternalLink, Eye, Folder, FolderPlus, Headphones, Pencil, Trash2, X } from '@lucide/vue'
+import { BookOpen, ExternalLink, Eye, Folder, FolderPlus, Headphones, MoreHorizontal, Pencil, Trash2, X } from '@lucide/vue'
+import { useMediaQuery } from '@vueuse/core'
+import { fetchBookProgress } from '@/lib/reading-progress'
 import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -17,7 +19,7 @@ import { displayPublishedDate } from '../lib/published-date'
 import { FORMAT_TO_GROUP, getPrimaryBookFile, isComicFormat } from '@bookorbit/types'
 import { useBookCoverAspectRatio } from '../composables/useBookCoverAspectRatio'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { useSafeHtml } from '@/features/book/composables/useSafeHtml'
 import BookCoverArtwork from './BookCoverArtwork.vue'
 import BookCoverSurface from './BookCoverSurface.vue'
@@ -27,8 +29,9 @@ import { useI18n } from 'vue-i18n'
 import { issueDateText } from '@/features/series/lib/issue-label'
 import { primarySeriesMembership } from '@/features/series/lib/series-membership'
 import { seriesPlaceLabel } from '@/features/series/lib/series-place-label'
-import { primarySeriesUnit, primarySeriesVolumeIndex } from '@/features/series/lib/series-unit-label'
+import { primarySeriesUnit, primarySeriesVolumeIndex, seriesPositionToken } from '@/features/series/lib/series-unit-label'
 import { decodeHtmlEntities } from '../lib/display-text'
+import { readStatusLabel } from '../lib/read-status-label'
 import { seriesCoverSeed } from '../lib/cover-seed'
 
 const { t } = useI18n()
@@ -52,6 +55,25 @@ const providerIconErrors = ref<Record<string, boolean>>({})
 const descriptionExpanded = ref(false)
 const genresExpanded = ref(false)
 const coverLightboxOpen = ref(false)
+const moreActionsOpen = ref(false)
+const progressPercent = ref(0)
+let progressRequest = 0
+
+// Phones get a bottom sheet, which dismisses with a swipe; wider screens keep the side drawer.
+const isCompact = useMediaQuery('(max-width: 767px)')
+
+async function loadProgress(bookId: number) {
+  const request = ++progressRequest
+  progressPercent.value = 0
+  try {
+    const rows = await fetchBookProgress(bookId)
+    if (!rows || request !== progressRequest) return
+    const percentages = rows.map((row) => (typeof row.percentage === 'number' && Number.isFinite(row.percentage) ? row.percentage : 0))
+    progressPercent.value = Math.min(100, Math.max(0, ...percentages))
+  } catch {
+    // Progress is a hint in the quick view; without it the sheet still shows the read status.
+  }
+}
 
 watch(
   () => props.bookId,
@@ -62,8 +84,10 @@ watch(
       coverImageRatio.value = null
       descriptionExpanded.value = false
       genresExpanded.value = false
+      moreActionsOpen.value = false
       providerIconErrors.value = {}
       fetch(id)
+      void loadProgress(id)
     }
   },
   { immediate: true },
@@ -91,6 +115,31 @@ const seriesLine = computed(() => {
     kind: primarySeriesMembership(book)?.kind,
     issue: book.issue,
   })
+})
+
+const readStatus = computed(() => detail.value?.readStatus?.status ?? 'unread')
+const inProgress = computed(() => readStatus.value !== 'read' && progressPercent.value > 0 && progressPercent.value < 100)
+const roundedProgress = computed(() => `${Math.max(1, Math.min(99, Math.round(progressPercent.value)))}%`)
+
+/** "#1003 · 93% read": where this book sits and how far the reader has got. */
+const readingLine = computed(() => {
+  if (!detail.value) return null
+  const parts: string[] = []
+  if (detail.value.seriesIndex != null && !detail.value.issue) {
+    const position = seriesPositionToken(t, detail.value.seriesIndex, primarySeriesUnit(detail.value), primarySeriesVolumeIndex(detail.value))
+    if (position) parts.push(position)
+  }
+  if (inProgress.value) parts.push(t('book.quickView.percentRead', { percent: roundedProgress.value }))
+  else {
+    parts.push(readStatusLabel(readStatus.value) ?? readStatus.value)
+  }
+  return parts.join(' · ')
+})
+
+const primaryActionLabel = computed(() => {
+  if (readStatus.value === 'read') return t(isPrimaryAudio.value ? 'book.detail.details.listenAgain' : 'book.detail.details.readAgain')
+  if (inProgress.value) return t('book.detail.details.resumeAt', { percent: roundedProgress.value })
+  return isPrimaryAudio.value ? t('book.actions.listen') : t('book.actions.read')
 })
 
 const authorLine = computed(() => detail.value?.authors.map((a) => a.name).join(', ') ?? null)
@@ -192,19 +241,37 @@ function handleDelete() {
   emit('update:open', false)
   emit('action', 'delete')
 }
+
+function toggleMoreActions() {
+  moreActionsOpen.value = !moreActionsOpen.value
+}
+
+function toggleDescription() {
+  descriptionExpanded.value = !descriptionExpanded.value
+}
+
+function handleOpenChange(value: boolean) {
+  emit('update:open', value)
+}
 </script>
 
 <template>
   <TooltipProvider :delay-duration="0">
-    <Sheet :open="props.open" @update:open="emit('update:open', $event)">
-      <SheetContent side="right" class="sm:max-w-100 p-0 overflow-hidden">
+    <Sheet :open="props.open" @update:open="handleOpenChange">
+      <SheetContent
+        :side="isCompact ? 'bottom' : 'right'"
+        class="p-0 overflow-hidden"
+        :class="isCompact ? 'max-h-[85dvh] rounded-t-2xl' : 'sm:max-w-100'"
+        data-testid="quick-view-sheet"
+      >
         <SheetTitle class="sr-only">{{
           displayTitle ? t('book.quickView.titleFor', { title: displayTitle }) : t('book.quickView.title')
         }}</SheetTitle>
         <SheetDescription class="sr-only">{{ t('book.quickView.description') }}</SheetDescription>
-        <div class="flex flex-col h-full">
+        <div class="flex min-h-0 flex-1 flex-col">
+          <div v-if="isCompact" class="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-muted-foreground/30" aria-hidden="true" />
           <!-- Header: cover + title block -->
-          <div class="p-5 pt-10 border-b shrink-0">
+          <div class="p-5 border-b shrink-0" :class="isCompact ? 'pt-4' : 'pt-10'">
             <div v-if="loading" class="flex gap-4 items-start">
               <Skeleton class="w-24 rounded-xs shrink-0" :style="{ aspectRatio: coverAspectRatio }" />
               <div class="flex-1 space-y-2 pt-1">
@@ -254,6 +321,9 @@ function handleDelete() {
                 </h2>
                 <p v-if="detail.subtitle" class="text-xs text-muted-foreground mt-0.5 line-clamp-2">
                   {{ detail.subtitle }}
+                </p>
+                <p v-if="readingLine" data-testid="quick-view-reading-line" class="mt-1 text-[13px] font-medium tabular-nums text-foreground">
+                  {{ readingLine }}
                 </p>
                 <div v-if="providerLinks.length" class="mt-2 flex items-center gap-1">
                   <a
@@ -394,8 +464,9 @@ function handleDelete() {
                     v-html="safeDescription"
                   />
                   <button
-                    class="text-xs text-muted-foreground hover:text-foreground mt-1.5 transition-colors"
-                    @click="descriptionExpanded = !descriptionExpanded"
+                    type="button"
+                    class="touch-target text-xs text-muted-foreground hover:text-foreground mt-1.5 transition-colors"
+                    @click="toggleDescription"
                   >
                     {{ descriptionExpanded ? t('book.quickView.showLess') : t('book.quickView.showMore') }}
                   </button>
@@ -406,73 +477,79 @@ function handleDelete() {
           </div>
 
           <!-- Footer: actions -->
-          <div class="p-4 border-t shrink-0 flex gap-2">
+          <div class="border-t shrink-0 space-y-2 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
-              class="flex flex-1 items-center justify-center gap-2 h-9 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+              type="button"
+              data-testid="quick-view-action-read"
+              class="flex w-full items-center justify-center gap-2 h-12 md:h-10 rounded-md bg-primary text-primary-foreground text-[15px] md:text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50"
               :disabled="!primaryFile"
-              :aria-label="isPrimaryAudio ? t('book.actions.listen') : t('book.actions.read')"
               @click="openBook"
             >
               <Headphones v-if="isPrimaryAudio" class="size-4" />
               <BookOpen v-else class="size-4" />
-              <span class="hidden sm:inline">{{ isPrimaryAudio ? t('book.actions.listen') : t('book.actions.read') }}</span>
+              {{ primaryActionLabel }}
             </button>
-            <button
-              class="flex flex-1 items-center justify-center text-primary-foreground gap-2 h-9 rounded-md bg-sky-600 text-sm font-medium hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-600 transition-colors"
-              :aria-label="t('book.actions.details')"
-              @click="openDetails"
-            >
-              <ExternalLink class="size-4" />
-              <span class="hidden sm:inline">{{ t('book.actions.details') }}</span>
-            </button>
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <button
-                  class="flex items-center justify-center gap-1.5 h-9 px-3 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors disabled:opacity-50"
-                  :disabled="!primaryFile"
-                  :aria-label="t('book.actions.peek')"
-                  @click="peekBook"
-                >
-                  <Eye class="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{{ t('book.actions.peek') }}</TooltipContent>
-            </Tooltip>
-            <Tooltip v-if="canEditMetadata">
-              <TooltipTrigger as-child>
-                <button
-                  class="flex items-center justify-center gap-1.5 h-9 px-3 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors"
-                  @click="editMetadata"
-                >
-                  <Pencil class="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{{ t('book.quickView.openMetadataEditor') }}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <button
-                  data-testid="quick-view-action-add-to-collection"
-                  class="flex items-center justify-center gap-1.5 h-9 px-3 rounded-md border border-input bg-background text-sm hover:bg-muted transition-colors"
-                  @click="handleAddToCollection"
-                >
-                  <FolderPlus class="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{{ t('book.actions.addToCollection') }}</TooltipContent>
-            </Tooltip>
-            <Tooltip v-if="canDeleteBook">
-              <TooltipTrigger as-child>
-                <button
-                  data-testid="quick-view-action-delete"
-                  class="flex items-center justify-center h-9 px-3 rounded-md text-sm text-destructive hover:bg-destructive/10 transition-colors"
-                  @click="handleDelete"
-                >
-                  <Trash2 class="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{{ t('common.delete') }}</TooltipContent>
-            </Tooltip>
+            <div class="grid auto-cols-fr grid-flow-col gap-2">
+              <button
+                type="button"
+                class="flex h-11 md:h-9 flex-col items-center justify-center gap-0.5 rounded-md border border-input bg-background text-[11px] font-medium hover:bg-muted transition-colors"
+                @click="openDetails"
+              >
+                <ExternalLink class="size-4" />
+                {{ t('book.actions.details') }}
+              </button>
+              <button
+                type="button"
+                class="flex h-11 md:h-9 flex-col items-center justify-center gap-0.5 rounded-md border border-input bg-background text-[11px] font-medium hover:bg-muted transition-colors disabled:opacity-50"
+                :disabled="!primaryFile"
+                @click="peekBook"
+              >
+                <Eye class="size-4" />
+                {{ t('book.actions.peek') }}
+              </button>
+              <button
+                type="button"
+                data-testid="quick-view-action-add-to-collection"
+                class="flex h-11 md:h-9 flex-col items-center justify-center gap-0.5 rounded-md border border-input bg-background text-[11px] font-medium hover:bg-muted transition-colors"
+                @click="handleAddToCollection"
+              >
+                <FolderPlus class="size-4" />
+                {{ t('book.quickView.collection') }}
+              </button>
+              <button
+                v-if="canEditMetadata || canDeleteBook"
+                type="button"
+                data-testid="quick-view-action-more"
+                class="flex h-11 md:h-9 flex-col items-center justify-center gap-0.5 rounded-md border border-input bg-background text-[11px] font-medium hover:bg-muted transition-colors"
+                :aria-expanded="moreActionsOpen"
+                aria-controls="quick-view-more-actions"
+                @click="toggleMoreActions"
+              >
+                <MoreHorizontal class="size-4" />
+                {{ t('book.quickView.more') }}
+              </button>
+            </div>
+            <div v-if="moreActionsOpen" id="quick-view-more-actions" class="flex flex-col rounded-md border border-border">
+              <button
+                v-if="canEditMetadata"
+                type="button"
+                class="flex min-h-11 items-center gap-3 px-3 text-sm hover:bg-muted transition-colors"
+                @click="editMetadata"
+              >
+                <Pencil class="size-4" />
+                {{ t('book.quickView.openMetadataEditor') }}
+              </button>
+              <button
+                v-if="canDeleteBook"
+                type="button"
+                data-testid="quick-view-action-delete"
+                class="flex min-h-11 items-center gap-3 border-t border-border px-3 text-sm text-destructive hover:bg-destructive/10 transition-colors first:border-t-0"
+                @click="handleDelete"
+              >
+                <Trash2 class="size-4" />
+                {{ t('common.delete') }}
+              </button>
+            </div>
           </div>
         </div>
       </SheetContent>
