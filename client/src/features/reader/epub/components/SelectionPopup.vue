@@ -256,11 +256,11 @@ async function onCopy() {
           </div>
 
           <div v-if="showColorPicker" class="border-t border-border pt-1.5 space-y-1.5">
-            <div class="flex flex-wrap gap-1 px-0.5">
+            <div class="flex flex-wrap gap-1 px-0.5 pointer-coarse:gap-2">
               <button
                 v-for="c in colors"
                 :key="c.hex"
-                class="w-6 h-6 shrink-0 rounded-full border-2 transition-all hover:scale-110"
+                class="w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 shrink-0 rounded-full border-2 transition-all hover:scale-110"
                 :class="selectedColor === c.hex ? 'border-foreground scale-110' : 'border-transparent'"
                 :style="{ background: c.hex }"
                 :title="t(`annotations.colors.${c.name}`)"
@@ -275,7 +275,7 @@ async function onCopy() {
               <button
                 v-for="s in styles"
                 :key="s.id"
-                class="w-6 h-6 shrink-0 rounded-xs text-xs font-bold transition-colors border"
+                class="w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 shrink-0 rounded-xs text-xs font-bold transition-colors border"
                 :class="
                   selectedStyle === s.id ? 'bg-primary text-primary-foreground border-primary' : 'border-border hover:bg-muted text-muted-foreground'
                 "
@@ -286,7 +286,7 @@ async function onCopy() {
                 {{ s.label }}
               </button>
               <button
-                class="grow basis-16 wrap-anywhere ms-1 px-2 py-0.5 rounded-xs text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                class="grow basis-16 wrap-anywhere ms-1 px-2 py-0.5 pointer-coarse:min-h-8 rounded-xs text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
                 @click="applyHighlight"
               >
                 {{ t('reader.selection.apply') }}
