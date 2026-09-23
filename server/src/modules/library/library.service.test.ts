@@ -73,6 +73,7 @@ describe('LibraryService', () => {
     grantAccess: vi.fn(),
     updateAccess: vi.fn(),
     revokeAccess: vi.fn(),
+    findAccessibleUserIds: vi.fn(),
   };
 
   const config = { get: vi.fn().mockReturnValue('/books') };
@@ -92,6 +93,9 @@ describe('LibraryService', () => {
   const scanScheduler = {
     syncSchedule: vi.fn(),
     removeSchedule: vi.fn(),
+  };
+  const userStatistics = {
+    invalidateUser: vi.fn(),
   };
 
   const regexMetadata = { validate: vi.fn() };
@@ -120,6 +124,7 @@ describe('LibraryService', () => {
       libraryGate,
       new LibraryScopeService(scopeRepo as any),
       lifecycle,
+      userStatistics as any,
     );
 
     libraryRepo.findById.mockResolvedValue([{ id: 1 }]);
@@ -714,6 +719,32 @@ describe('LibraryService', () => {
 
     expect(scanScheduler.syncSchedule).toHaveBeenNthCalledWith(1, 10, '0 6 * * *');
     expect(scanScheduler.syncSchedule).toHaveBeenNthCalledWith(2, 10, null);
+  });
+
+  it('update clears stats caches for every user of the library when countSeriesAsOneBook changes', async () => {
+    libraryRepo.findById.mockResolvedValue([{ id: 10, type: 'books', name: 'Serials', icon: 'BookOpen', countSeriesAsOneBook: false }]);
+    libraryRepo.update.mockResolvedValue([{ id: 10, name: 'Serials', icon: 'BookOpen', countSeriesAsOneBook: true }]);
+    libraryRepo.findFoldersByLibrary.mockResolvedValue([]);
+    libraryRepo.findAccessibleUserIds.mockResolvedValue([1, 4]);
+    const listener = vi.fn();
+    service.onBookCountingChanged(listener);
+
+    await service.update(10, { countSeriesAsOneBook: true } as any);
+
+    expect(libraryRepo.findAccessibleUserIds).toHaveBeenCalledWith(10);
+    expect(userStatistics.invalidateUser.mock.calls).toEqual([[1], [4]]);
+    expect(listener).toHaveBeenCalledWith([1, 4]);
+  });
+
+  it('update leaves stats caches alone when countSeriesAsOneBook is unchanged', async () => {
+    libraryRepo.findById.mockResolvedValue([{ id: 10, type: 'books', name: 'Serials', icon: 'BookOpen', countSeriesAsOneBook: true }]);
+    libraryRepo.update.mockResolvedValue([{ id: 10, name: 'Serials', icon: 'BookOpen', countSeriesAsOneBook: true }]);
+    libraryRepo.findFoldersByLibrary.mockResolvedValue([]);
+
+    await service.update(10, { countSeriesAsOneBook: true, name: 'Serials' } as any);
+
+    expect(libraryRepo.findAccessibleUserIds).not.toHaveBeenCalled();
+    expect(userStatistics.invalidateUser).not.toHaveBeenCalled();
   });
 
   it('update rejects organization mode changes after creation', async () => {

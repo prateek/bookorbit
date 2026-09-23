@@ -24,6 +24,7 @@ import {
   type ReadingDailyStatsSegment,
 } from '../../common/utils/reading-daily-stats.utils';
 import { magazineIssue, magazineIssueSql, type MagazineIssueRow } from '../../common/utils/published-date-precision.utils';
+import { bookCountUnitSql, countBookUnitsSql, isSeriesCountUnitSql } from '../../common/utils/book-count-sql.utils';
 import { resolveTimeZone } from '../../common/utils/timezone.utils';
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
@@ -39,6 +40,7 @@ import {
   books,
   bookSeries,
   genres,
+  libraries,
   readingAttempts,
   readingProgress,
   readingSessions,
@@ -271,17 +273,16 @@ export class UserStatisticsRepository {
    * than an instant, so it carries no zone to convert and is bucketed as stored.
    */
   async getActivityCompletionTimeline(userId: number, libraryIds: number[] | null): Promise<UserCompletionTimelinePoint[]> {
-    const yearExpr = sql<number>`extract(year from ${readingAttempts.endedOn})::int`;
-    const monthExpr = sql<number>`extract(month from ${readingAttempts.endedOn})::int`;
-
-    return this.db
-      .select({
-        year: yearExpr,
-        month: monthExpr,
-        count: sql<number>`count(*)::int`,
-      })
+    const unit = bookCountUnitSql(readingAttempts.id);
+    // A series unit starts over each calendar year, so the months of a year sum to the distinct
+    // books finished that year, the same total the dashboard reading goal counts.
+    const seriesUnitYear = sql`case when ${isSeriesCountUnitSql()} then extract(year from ${readingAttempts.endedOn}) end`;
+    const firstCompletion = this.db
+      .select({ endedOn: sql<string>`min(${readingAttempts.endedOn})`.as('first_ended_on') })
       .from(readingAttempts)
       .leftJoin(books, eq(books.id, readingAttempts.bookId))
+      .leftJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(
         and(
           eq(readingAttempts.userId, userId),
@@ -291,8 +292,18 @@ export class UserStatisticsRepository {
           finishedReadScope(libraryIds),
         ),
       )
-      .groupBy(yearExpr, monthExpr)
-      .orderBy(yearExpr, monthExpr);
+      .groupBy(unit, seriesUnitYear)
+      .as('activity_first_completion');
+
+    return this.db
+      .select({
+        year: sql<number>`extract(year from ${firstCompletion.endedOn})::int`,
+        month: sql<number>`extract(month from ${firstCompletion.endedOn})::int`,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(firstCompletion)
+      .groupBy(sql`1`, sql`2`)
+      .orderBy(sql`1`, sql`2`);
   }
 
   async getActivityPaceSummary(userId: number, libraryIds: number[] | null, days = 1825): Promise<ActivityPaceSummary> {
@@ -510,7 +521,8 @@ export class UserStatisticsRepository {
   /**
    * Finished reads in a period for the My Reading header: their count, and the day the count
    * reached the reading goal. Counted like the reading-goal widget: completed, not deleted, scoped by
-   * `finishedReadScope`, with `endedOn` compared as the calendar date it is stored as.
+   * `finishedReadScope`, with `endedOn` compared as the calendar date it is stored as. A series that
+   * counts as one book counts from its first completion in the period.
    */
   async getFinishedInPeriod(
     userId: number,
@@ -521,19 +533,25 @@ export class UserStatisticsRepository {
   ): Promise<FinishedInPeriod> {
     const filters = this.finishedInPeriodFilter(userId, libraryIds, startDay, endDay);
     const [countRow] = await this.db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: countBookUnitsSql(readingAttempts.id) })
       .from(readingAttempts)
       .leftJoin(books, eq(books.id, readingAttempts.bookId))
+      .leftJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(filters);
     const finishedCount = countRow?.count ?? 0;
     if (goalBooks == null || goalBooks < 1 || finishedCount < goalBooks) return { finishedCount, goalReachedOn: null };
 
+    const firstEndedOn = sql<string>`min(${readingAttempts.endedOn})`;
     const [goalRow] = await this.db
-      .select({ endedOn: readingAttempts.endedOn })
+      .select({ endedOn: firstEndedOn })
       .from(readingAttempts)
       .leftJoin(books, eq(books.id, readingAttempts.bookId))
+      .leftJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(filters)
-      .orderBy(asc(readingAttempts.endedOn), asc(readingAttempts.id))
+      .groupBy(bookCountUnitSql(readingAttempts.id))
+      .orderBy(firstEndedOn)
       .offset(goalBooks - 1)
       .limit(1);
     return { finishedCount, goalReachedOn: goalRow?.endedOn ?? null };
@@ -1042,15 +1060,18 @@ export class UserStatisticsRepository {
     const libraryFilter = this.libraryFilter(libraryIds);
 
     // Status counts come from user_book_status (respects manual overrides)
+    const unit = bookCountUnitSql(userBookStatus.bookId);
     const [statusRow] = await this.db
       .select({
-        trackedBooks: sql<number>`count(*)::int`,
-        startedBooks: sql<number>`count(*) filter (where ${userBookStatus.status} in ('reading', 'on_hold', 'rereading', 'read', 'skimmed', 'abandoned'))::int`,
-        inProgressBooks: sql<number>`count(*) filter (where ${userBookStatus.status} in ('reading', 'on_hold', 'rereading'))::int`,
-        completedBooks: sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)}) filter (where ${userBookStatus.status} = 'read')::int`,
+        trackedBooks: countBookUnitsSql(userBookStatus.bookId),
+        startedBooks: sql<number>`count(distinct ${unit}) filter (where ${userBookStatus.status} in ('reading', 'on_hold', 'rereading', 'read', 'skimmed', 'abandoned'))::int`,
+        inProgressBooks: sql<number>`count(distinct ${unit}) filter (where ${userBookStatus.status} in ('reading', 'on_hold', 'rereading'))::int`,
+        completedBooks: sql<number>`count(distinct ${bookCountUnitSql(workKeySql(userBookStatus.bookId))}) filter (where ${userBookStatus.status} = 'read')::int`,
       })
       .from(userBookStatus)
       .innerJoin(books, eq(books.id, userBookStatus.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(and(eq(userBookStatus.userId, userId), libraryFilter));
 
     // meanProgressPercent stays derived from actual reading position

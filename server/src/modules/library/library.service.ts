@@ -26,6 +26,7 @@ import type { LibraryFolder } from '../../db/schema/libraries';
 import { AchievementEventsService, ACHIEVEMENT_EVENT_LIBRARY_CATALOG_CHANGED } from '../achievement/achievement-events.service';
 import { FileWriteService } from '../file-write/file-write.service';
 import { canonicalizeWithExistingAncestor, PathPolicyService } from '../path/path-policy.service';
+import { UserStatisticsService } from '../user-statistics/user-statistics.service';
 import { isPrimaryFormat } from '../scanner/lib/classify';
 import { FileWatcherService } from '../scanner/file-watcher.service';
 import { ScannerService } from '../scanner/scanner.service';
@@ -61,6 +62,7 @@ interface LibraryMetadataWriteSummary {
 export class LibraryService {
   private readonly logger = new Logger(LibraryService.name);
   private readonly appDataPath: string;
+  private readonly bookCountingListeners: Array<(userIds: readonly number[]) => void> = [];
 
   constructor(
     private readonly libraryRepo: LibraryRepository,
@@ -76,8 +78,14 @@ export class LibraryService {
     private readonly libraryGate: LibraryOperationGate,
     private readonly libraryScope: LibraryScopeService,
     private readonly lifecycle: LibraryLifecycleService,
+    private readonly userStatistics: UserStatisticsService,
   ) {
     this.appDataPath = this.config.get<string>('storage.appDataPath')!;
+  }
+
+  /** Lets modules that depend on this one drop caches built on a library's book-counting rules. */
+  onBookCountingChanged(listener: (userIds: readonly number[]) => void): void {
+    this.bookCountingListeners.push(listener);
   }
 
   async verifyAccess(user: LibraryScopeSubject, libraryId: number): Promise<void> {
@@ -197,6 +205,7 @@ export class LibraryService {
       coverAspectRatio: dto.coverAspectRatio ?? DEFAULT_LIBRARY_COVER_ASPECT_RATIO,
       readingThreshold: dto.readingThreshold ?? 0.25,
       markAsFinishedPercentComplete: dto.markAsFinishedPercentComplete ?? 98,
+      countSeriesAsOneBook: dto.countSeriesAsOneBook ?? false,
       fileNamingPattern: dto.fileNamingPattern ?? (isMagazinesRegexMetadata(regexMetadata) ? DEFAULT_UPLOAD_PATTERN_MAGAZINES : null),
       fileWriteEnabled: dto.fileWriteEnabled ?? false,
       fileWriteWriteCover: dto.fileWriteWriteCover ?? true,
@@ -296,6 +305,9 @@ export class LibraryService {
     const save = () => this.libraryRepo.update(id, { ...fields, ...magazineFields });
     const [updated] = modeChanged ? await this.changeFileMode(id, fields.readOnly!, save) : await save();
     if (dto.autoScanCronExpression !== undefined) this.scanScheduler.syncSchedule(id, dto.autoScanCronExpression);
+    if (dto.countSeriesAsOneBook !== undefined && dto.countSeriesAsOneBook !== existing.countSeriesAsOneBook) {
+      await this.clearBookCountingCaches(id);
+    }
 
     if (folderPaths !== undefined) {
       const existingFolders = await this.libraryRepo.findFoldersByLibrary(id);
@@ -346,6 +358,12 @@ export class LibraryService {
     } finally {
       release();
     }
+  }
+
+  private async clearBookCountingCaches(libraryId: number): Promise<void> {
+    const userIds = await this.libraryRepo.findAccessibleUserIds(libraryId);
+    for (const userId of userIds) this.userStatistics.invalidateUser(userId);
+    for (const listener of this.bookCountingListeners) listener(userIds);
   }
 
   async remove(id: number) {

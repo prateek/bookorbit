@@ -37,6 +37,7 @@ import {
   userBookStatus,
   userReadingDailyStats,
 } from '../../db/schema';
+import { countBookUnitsSql } from '../../common/utils/book-count-sql.utils';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { magazineIssue, magazineIssueColumns } from '../../common/utils/published-date-precision.utils';
 import { toDateKeyInTimeZone } from '../../common/utils/timezone.utils';
@@ -101,9 +102,11 @@ export class DashboardWidgetRepository {
 
     const cfClauses = this.getContentFilterClauses(contentFilters);
     const [row] = await this.db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: countBookUnitsSql(readingAttempts.id) })
       .from(readingAttempts)
       .leftJoin(books, eq(books.id, readingAttempts.bookId))
+      .leftJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(
         and(
           eq(readingAttempts.userId, userId),
@@ -571,11 +574,13 @@ export class DashboardWidgetRepository {
     const libFilter = inArray(books.libraryId, accessibleLibraryIds);
     const presentFilter = eq(books.status, 'present');
 
-    const readWorks = sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)})::int`;
+    const readWorks = countBookUnitsSql(workKeySql(userBookStatus.bookId));
     const authorCountsSubq = this.db
       .select({ c: readWorks.as('c') })
       .from(userBookStatus)
       .innerJoin(books, eq(books.id, userBookStatus.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .innerJoin(bookAuthors, eq(bookAuthors.bookId, books.id))
       .where(and(eq(userBookStatus.userId, userId), eq(userBookStatus.status, 'read'), libFilter, presentFilter, ...cfClauses))
       .groupBy(bookAuthors.authorId)
@@ -628,11 +633,14 @@ export class DashboardWidgetRepository {
         .select({ count: readWorks })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
+        .innerJoin(libraries, eq(libraries.id, books.libraryId))
+        .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
         .where(and(eq(userBookStatus.userId, userId), eq(userBookStatus.status, 'read'), libFilter, presentFilter, ...cfClauses)),
       this.db
         .select({ count: readWorks })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
+        .innerJoin(libraries, eq(libraries.id, books.libraryId))
         .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
         .where(
           and(
@@ -957,10 +965,11 @@ export class DashboardWidgetRepository {
       this.db
         .select({
           avg: sql<number>`coalesce(avg(${bookMetadata.pageCount}), 0)::int`,
-          total: sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)})::int`,
+          total: countBookUnitsSql(workKeySql(userBookStatus.bookId)),
         })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
+        .innerJoin(libraries, eq(libraries.id, books.libraryId))
         .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
         .where(and(eq(userBookStatus.userId, userId), eq(userBookStatus.status, 'read'), libFilter, presentFilter, ...cfClauses)),
       this.db
@@ -1173,9 +1182,11 @@ export class DashboardWidgetRepository {
         .innerJoin(bookAuthors, eq(bookAuthors.bookId, books.id))
         .where(and(readFilter, libFilter, presentFilter, ...cfClauses)),
       this.db
-        .select({ count: sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)})::int` })
+        .select({ count: countBookUnitsSql(workKeySql(userBookStatus.bookId)) })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
+        .innerJoin(libraries, eq(libraries.id, books.libraryId))
+        .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
         .where(and(readFilter, libFilter, presentFilter, ...cfClauses)),
       this.db
         .select({ year: bookMetadata.publishedYear })
