@@ -13417,7 +13417,6 @@
       "resultCount": "{shown} de {total}",
       "noMatches": "Sem resultados",
       "noMatchesHint": "Tente um termo de pesquisa diferente.",
-      "bookCount": "Livros: {count}",
       "librariesEmptyHint": "Criar uma biblioteca para começar a adicionar livros.",
       "smartScopesEmptyHint": "Escopos inteligentes salvam um conjunto de filtros que você usa com frequência.",
       "collectionsEmptyHint": "Coleções agrupam livros que você escolhe à mão."

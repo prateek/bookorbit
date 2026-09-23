@@ -119,7 +119,7 @@ export class SmartScopeService {
         timeZone,
         contentFilters: user.isSuperuser ? undefined : user.contentFilters,
       });
-      return { ...response, ...(await this.bookReadService.countBooksAndWorks(where)) };
+      return { ...response, ...(await this.bookReadService.summarizeWhere(where, user.id)) };
     } catch (err) {
       if (!(err instanceof BadRequestException)) throw err;
       const errorClass = err.constructor.name;

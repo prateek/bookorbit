@@ -4600,7 +4600,6 @@
       "resultCount": "{shown} af {total}",
       "noMatches": "Ingen match",
       "noMatchesHint": "Prøv et andet søgeord.",
-      "bookCount": "Bøger: {count}",
       "librariesEmptyHint": "Opret et bibliotek for at begynde at tilføje bøger.",
       "smartScopesEmptyHint": "Smart scopes gemme et sæt filtre, du bruger ofte.",
       "collectionsEmptyHint": "Samlinger gruppebøger, du vælger i hånden."

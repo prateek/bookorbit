@@ -15,6 +15,13 @@ export type AuthorSummary = {
   bookCount: number;
   /** Books counted once per work: linked editions count as one. Absent from servers without `book-editions`. */
   workCount?: number;
+  /** Distinct series among those books. */
+  seriesCount?: number;
+  /**
+   * Those books that sit in a series inside a library counting a series as one book. When they
+   * are most of the author's books, the author writes serials and each book is a chapter.
+   */
+  serialBookCount?: number;
   lastAddedAt: string | null;
   /**
    * A book of theirs that has cover art, most recently added first. Only 19% of a

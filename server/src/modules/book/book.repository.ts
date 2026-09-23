@@ -136,6 +136,7 @@ type CollapsedRawRow = {
   cover_updated_at_by_book_id: JsonObj | null;
   first_volume_book_id: number | null;
   latest_volume_book_id: number | null;
+  latest_series_index: string | null;
   first_unread_book_id: number | null;
   first_issue_year: number | null;
   last_issue_year: number | null;
@@ -1074,6 +1075,7 @@ export class BookRepository {
       seriesLatestAddedAt: Date | null;
       firstVolumeBookId: number | null;
       latestVolumeBookId: number | null;
+      latestSeriesIndex: string | null;
       firstUnreadBookId: number | null;
       firstIssueYear: number | null;
       lastIssueYear: number | null;
@@ -1213,12 +1215,13 @@ export class BookRepository {
         WHERE scc.rn = 1
       ),
       series_latest_volume AS (
-        SELECT slv.series_id, slv.library_id, slv.id AS latest_volume_book_id
+        SELECT slv.series_id, slv.library_id, slv.id AS latest_volume_book_id, slv.series_index AS latest_series_index
         FROM (
           SELECT
             base.series_id,
             base.library_id,
             base.id,
+            base.series_index,
             ROW_NUMBER() OVER (
               PARTITION BY base.series_id, base.library_id
               ORDER BY ${sql.raw(seriesLatestOrderBySql('base'))}
@@ -1319,7 +1322,8 @@ export class BookRepository {
           slv2.latest_volume_book_id,
           sfu2.first_unread_book_id,
           sa.first_issue_year,
-          sa.last_issue_year
+          sa.last_issue_year,
+          slv2.latest_series_index
         FROM base_rows base
         LEFT JOIN user_book_ratings ubr ON ubr.book_id = base.id AND ubr.user_id = ${userId}
         LEFT JOIN series_agg sa
@@ -1403,6 +1407,7 @@ export class BookRepository {
       seriesLatestAddedAt: r.sort_added_at ? parsePgTimestamptz(r.sort_added_at) : null,
       firstVolumeBookId: r.first_volume_book_id ?? null,
       latestVolumeBookId: r.latest_volume_book_id ?? null,
+      latestSeriesIndex: r.latest_series_index ?? null,
       firstUnreadBookId: r.first_unread_book_id ?? null,
       firstIssueYear: r.first_issue_year ?? null,
       lastIssueYear: r.last_issue_year ?? null,
@@ -2390,6 +2395,28 @@ export class BookRepository {
       GROUP BY facet_key.format
     `);
     return result.rows.map((row) => ({ format: row.format, count: Number(row.count), workCount: Number(row.work_count) }));
+  }
+
+  /** {@link countBooksAndWorks} plus the series those books span and how many of them `userId` has not read. */
+  async summarizeWhere(
+    where: SQL | undefined,
+    userId: number,
+  ): Promise<{ bookCount: number; workCount: number; seriesCount: number; unreadCount: number }> {
+    const [row] = await this.db
+      .select({
+        bookCount: sql<number>`count(*)::int`,
+        workCount: workCountSql,
+        seriesCount: sql<number>`count(distinct ${bookMetadata.seriesId})::int`,
+        unreadCount: sql<number>`(count(*) filter (where not exists (
+          select 1 from ${userBookStatus} summary_ubs
+          where summary_ubs.book_id = ${books.id} and summary_ubs.user_id = ${userId} and summary_ubs.status = 'read'
+        )))::int`,
+      })
+      .from(books)
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
+      .where(this.visibleWhere(where));
+    return row!;
   }
 
   async findLibraryIdsByBookIds(bookIds: number[], contentFilters?: ContentFilterRules): Promise<{ id: number; libraryId: number }[]> {

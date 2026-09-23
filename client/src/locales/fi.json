@@ -9211,7 +9211,6 @@
       "resultCount": "{shown} jostakin {total}",
       "noMatches": "Ei osumia",
       "noMatchesHint": "Kokeile toista hakutermiä.",
-      "bookCount": "Kirjat: {count}",
       "librariesEmptyHint": "Luo kirjasto aloittaaksesi kirjojen lisäämisen.",
       "smartScopesEmptyHint": "Smart scopes tallentaa joukon suodattimia, joita käytät usein.",
       "collectionsEmptyHint": "Kokoelmat ryhmä kirjoja valitset käsin."

@@ -9292,7 +9292,6 @@
       "resultCount": "{shown} van {total}",
       "noMatches": "Geen overeenkomsten",
       "noMatchesHint": "Probeer een andere zoekterm.",
-      "bookCount": "Boeken: {count}",
       "librariesEmptyHint": "Maak een bibliotheek aan om boeken toe te voegen.",
       "smartScopesEmptyHint": "Slimme scopes slaan een reeks filters op die je vaak gebruikt.",
       "collectionsEmptyHint": "Collecties groeperen boeken die je met de hand kiest."
