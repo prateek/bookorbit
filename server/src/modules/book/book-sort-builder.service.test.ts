@@ -280,9 +280,9 @@ describe('BookSortBuilder', () => {
 
     const result = service.build([{ field: 'seriesIndex', dir: 'desc' }]);
 
-    // Unit rank, issue date, run, unnumbered issue, number, literal tie break, then the series name and the book id.
-    expect(result).toHaveLength(8);
-    for (const call of [1, 2, 3, 4, 5, 6]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
+    // Unit rank, issue date, run, unnumbered issue, number, literal tie break, then the series name, the release date and the book id.
+    expect(result).toHaveLength(9);
+    for (const call of [1, 2, 3, 4, 5, 6, 7]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
   });
 
   it('does not add series name fallback when series is already sorted', () => {
@@ -293,10 +293,10 @@ describe('BookSortBuilder', () => {
       { field: 'seriesIndex', dir: 'desc' },
     ]);
 
-    expect(result).toHaveLength(8);
+    expect(result).toHaveLength(9);
     expect(raw).toHaveBeenNthCalledWith(1, 'ASC');
-    for (const call of [2, 3, 4, 5, 6]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
-    expect(raw).toHaveBeenCalledTimes(6);
+    for (const call of [2, 3, 4, 5, 6, 7]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
+    expect(raw).toHaveBeenCalledTimes(7);
   });
 
   it('adds multiple sorts in the requested order', () => {

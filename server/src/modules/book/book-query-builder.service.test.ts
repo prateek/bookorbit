@@ -497,10 +497,10 @@ describe('BookQueryBuilder', () => {
 
     const result = builder.buildOrderBy([{ field: 'seriesIndex', dir: 'desc' }]);
 
-    // Unit rank, issue date, run, unnumbered issue, number, literal tie break, then the series name and the book id.
-    expect(result).toHaveLength(8);
-    expect(raw).toHaveBeenCalledTimes(6);
-    for (const call of [1, 2, 3, 4, 5, 6]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
+    // Unit rank, issue date, run, unnumbered issue, number, literal tie break, then the series name, the release date and the book id.
+    expect(result).toHaveLength(9);
+    expect(raw).toHaveBeenCalledTimes(7);
+    for (const call of [1, 2, 3, 4, 5, 6, 7]) expect(raw).toHaveBeenNthCalledWith(call, 'DESC');
   });
 
   it('falls back to default order when runtime direction is invalid', () => {
@@ -2170,6 +2170,7 @@ describe('seriesStatusRuleToSql', () => {
     expect(text).toContain('lag(');
     expect(text).toContain('partition by');
     expect(text).toContain('previous_is_completed');
+    expect(text).toContain('s.published_date asc nulls last, s.added_at asc');
     expect(text).toContain("'read'");
     expect(text).toContain("'skimmed'");
   });
@@ -2345,7 +2346,7 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
     expect(result).toContain('THEN 2 ELSE 0 END) ASC, series_order_date ASC, ARRAY[');
     expect(result).toContain("split_part(series_index::text, '.', 1)::numeric");
     expect(result).toContain('series_index COLLATE "C" ASC NULLS LAST');
-    expect(result).toContain('sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toContain('sort_title ASC NULLS LAST, published_date ASC NULLS LAST, r.id ASC');
   });
 
   it('does not add sort_title fallback when series field is already in sort', () => {
@@ -2357,7 +2358,9 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
       1,
     );
     expect(result).toContain("split_part(series_index::text, '.', 1)::numeric");
-    expect(result).toContain('series_index COLLATE "C" ASC NULLS LAST, sort_series ASC NULLS LAST, sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toContain(
+      'series_index COLLATE "C" ASC NULLS LAST, published_date ASC NULLS LAST, sort_series ASC NULLS LAST, sort_title ASC NULLS LAST, r.id ASC',
+    );
   });
 
   it('generates user-scoped subquery for readProgress', () => {

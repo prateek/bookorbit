@@ -11,6 +11,7 @@ import {
   seriesLatestOrderBySql,
   seriesLeadOrderBySql,
   seriesOrderRankSql,
+  seriesReadingOrderBy,
   type SqlSortDirection,
 } from './series-index-sql.utils';
 
@@ -19,6 +20,7 @@ const records = pgTable('records', {
   seriesUnit: varchar('series_unit', { length: 10 }),
   seriesVolumeIndex: varchar('series_volume_index', { length: 20 }),
   seriesOrderDate: date('series_order_date', { mode: 'string' }),
+  publishedDate: date('published_date', { mode: 'string' }),
 });
 
 /** Splits an ORDER BY list at its top-level commas. */
@@ -135,7 +137,12 @@ describe('series index SQL', () => {
     const [newestIssue, ...rest] = orderTerms(seriesLeadOrderBySql('base'));
 
     expect(newestIssue).toMatch(/^CASE WHEN base\.is_periodical THEN ARRAY\[.*\] END DESC NULLS LAST$/);
-    expect(rest).toEqual([...orderTerms(seriesIndexOrderBySql('base', 'ASC')), 'base.added_at ASC', 'base.id ASC']);
+    expect(rest).toEqual([
+      ...orderTerms(seriesIndexOrderBySql('base', 'ASC')),
+      'base.published_date ASC NULLS LAST',
+      'base.added_at ASC',
+      'base.id ASC',
+    ]);
   });
 
   it('takes the newest dated issue as the latest, never an undated or unnumbered book', () => {
@@ -146,6 +153,7 @@ describe('series index SQL', () => {
       '(base.series_order_date IS NOT NULL AND base.series_index IS NULL) DESC',
       'CASE DESC NULLS LAST',
       'base.series_index COLLATE "C" DESC NULLS LAST',
+      'base.published_date DESC NULLS LAST',
       'base.added_at DESC',
       'base.id DESC',
     ]);
@@ -176,5 +184,23 @@ describe('series index SQL', () => {
     expect(rendered).toContain('CASE WHEN $');
     expect(rendered).toContain('::text IS NULL');
     expect(params.every((param) => param === null)).toBe(true);
+  });
+
+  it('breaks series index ties by release date, undated books last', () => {
+    const dialect = new PgDialect();
+    const terms = seriesReadingOrderBy(records, records.publishedDate, 'ASC').map((term) => dialect.sqlToQuery(term).sql);
+
+    expect(terms).toEqual([
+      ...seriesIndexOrderBy(records, 'ASC').map((term) => dialect.sqlToQuery(term).sql),
+      '"records"."published_date" ASC NULLS LAST',
+    ]);
+  });
+
+  it('follows the requested direction for the release date tiebreaker but keeps undated books last', () => {
+    const dialect = new PgDialect();
+    const terms = seriesReadingOrderBy(records, records.publishedDate, 'DESC');
+
+    expect(terms).toHaveLength(seriesIndexOrderBy(records, 'DESC').length + 1);
+    expect(dialect.sqlToQuery(terms.at(-1)!).sql).toBe('"records"."published_date" DESC NULLS LAST');
   });
 });

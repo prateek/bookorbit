@@ -5,6 +5,9 @@ import { type IssueYear, SERIES_BOOK_SORTS, SERIES_UNIT_CLASSES, type SeriesBook
 
 import { SORT_DIRECTIONS, type SortDirection } from './list-series.dto';
 
+export const SERIES_BOOK_READ_STATES = ['unread'] as const;
+export type SeriesBookReadState = (typeof SERIES_BOOK_READ_STATES)[number];
+
 export class ListSeriesBooksDto {
   @IsOptional()
   @Type(() => Number)
@@ -52,4 +55,15 @@ export class ListSeriesBooksDto {
   @Min(1000)
   @Max(2200)
   year?: IssueYear;
+  /** `unread` keeps only books the current user has not marked read. */
+  @IsOptional()
+  @IsIn(SERIES_BOOK_READ_STATES)
+  readState?: SeriesBookReadState;
+
+  /** Opens the listing on the page holding this book instead of `page`; series order only. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  anchorBookId?: number;
 }

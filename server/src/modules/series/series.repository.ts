@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { SQL, and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { SQL, and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, not, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import {
@@ -18,7 +18,7 @@ import {
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { accentInsensitiveIlike, buildSearchPattern } from '../../common/utils/accent-insensitive-search.utils';
 import { toBookIssue } from '../../common/utils/published-date-precision.utils';
-import { compareSeriesIndexSql, compareSeriesVolumeSql, sameDateIssueOrderBy, seriesIndexOrderBy } from '../../common/utils/series-index-sql.utils';
+import { compareSeriesIndexSql, compareSeriesVolumeSql, sameDateIssueOrderBy, seriesReadingOrderBy } from '../../common/utils/series-index-sql.utils';
 import { seriesUnitClassFilter } from '../../common/utils/series-unit.utils';
 import { DB } from '../../db';
 import { bookPublicationDateOrderBy } from '../../db/book-publication-date-sql';
@@ -28,6 +28,7 @@ import { seriesHasGapsSql } from '../../db/series-gaps-sql';
 import * as schema from '../../db/schema';
 import { authors, bookAuthors, bookFiles, bookMetadata, books, bookSeries, bookSeriesMemberships, libraries, userBookStatus } from '../../db/schema';
 import type { SeriesListSort, SortDirection } from './dto/list-series.dto';
+import type { SeriesBookReadState } from './dto/list-series-books.dto';
 import { issueYearFilter } from './magazine.repository';
 import { datedIssuePosition, issueDateOrderBy, magazineIssueOrderBy } from './utils/issue-order-sql';
 
@@ -57,6 +58,7 @@ type SeriesSummaryRow = {
   members: SeriesMemberRow[];
   membersTruncated: boolean;
   libraryNames: string[];
+  next: SeriesNextMemberRow | null;
 };
 
 export type SeriesVolumeMember = {
@@ -92,7 +94,8 @@ export type SeriesFacetRow = {
 /**
  * Books of one series the list will read to build its ladder. Far above any real series length,
  * and only a backstop: a series past it reports its counts but no ladder detail and no gaps,
- * because naming a volume missing needs every sibling in hand.
+ * because naming a volume missing needs every sibling in hand. The up-next pointer does not
+ * depend on it: {@link SeriesRepository.fetchNextMembers} finds it in SQL over the whole series.
  */
 const SERIES_MEMBER_SCAN_LIMIT = 400;
 
@@ -101,6 +104,24 @@ const unplacedInSeries = and(isNull(bookSeriesMemberships.seriesUnit), isNull(bo
 
 const FIRST_ISSUE_YEAR = sql<number | null>`extract(year FROM min(${bookSeriesMemberships.seriesOrderDate}))::int`;
 const LAST_ISSUE_YEAR = sql<number | null>`extract(year FROM max(${bookSeriesMemberships.seriesOrderDate}))::int`;
+
+/** The book a series continues with, as {@link SeriesRepository.fetchNextMembers} picks it. */
+export type SeriesNextMemberRow = {
+  bookId: number;
+  seriesIndex: string | null;
+  unit: SeriesUnit | null;
+  volumeIndex: string | null;
+  title: string | null;
+  status: string | null;
+};
+
+/** The continue target of one series, resolved down to the file the reader should open. */
+export type SeriesContinueRow = SeriesNextMemberRow & {
+  fileId: number | null;
+  format: string | null;
+};
+
+type AnchoredPage = { page: number; size: number; sort: SeriesBookSort; anchorBookId?: number };
 
 export type SeriesNextBookRow = {
   bookId: number;
@@ -120,6 +141,7 @@ type SeriesDetailRow = {
   bookCount: number;
   workCount: number;
   readCount: number;
+  readingCount: number;
   expectedBookCount: number | null;
   authors: string[];
   indices: string[];
@@ -267,7 +289,7 @@ export class SeriesRepository {
 
     // A magazine has no authors, ladder or numbered covers; MagazineService describes its row.
     const seriesIds = seriesRows.filter((row) => row.kind === 'books').map((row) => row.id);
-    const [authorData, coverData, memberData, workCounts] = await Promise.all([
+    const [authorData, coverData, memberData, workCounts, nextData] = await Promise.all([
       this.fetchAuthorsForSeries(seriesIds, params.libraryIds, params.contentFilters),
       this.fetchCoverBookIds(seriesIds, params.libraryIds, params.contentFilters),
       this.fetchSeriesMembers(seriesIds, params.libraryIds, params.userId, params.contentFilters),
@@ -276,6 +298,7 @@ export class SeriesRepository {
         params.libraryIds,
         params.contentFilters,
       ),
+      this.fetchNextMembers(seriesIds, params.libraryIds, params.userId, params.contentFilters),
     ]);
 
     const items: SeriesSummaryRow[] = seriesRows.map((row) => {
@@ -302,6 +325,7 @@ export class SeriesRepository {
         members: members?.rows ?? [],
         membersTruncated: members?.truncated ?? false,
         libraryNames: members?.libraryNames ?? [],
+        next: nextData.get(row.id) ?? null,
       };
     });
 
@@ -379,6 +403,7 @@ export class SeriesRepository {
         bookCount: sql<number>`count(distinct ${books.id})::int`,
         workCount: sql<number>`count(distinct ${workKeySql(books.id)})::int`,
         readCount: sql<number>`count(distinct CASE WHEN ${userBookStatus.status} = 'read' THEN ${books.id} END)::int`,
+        readingCount: sql<number>`count(distinct CASE WHEN ${userBookStatus.status} = 'reading' THEN ${books.id} END)::int`,
         kind: bookSeries.kind,
         firstYear: FIRST_ISSUE_YEAR,
         lastYear: LAST_ISSUE_YEAR,
@@ -396,7 +421,16 @@ export class SeriesRepository {
 
     const row = rows[0];
     const { kind, firstYear, lastYear, undatedCount } = row;
-    const counts = { bookCount: row.bookCount, workCount: row.workCount, readCount: row.readCount, kind, firstYear, lastYear, undatedCount };
+    const counts = {
+      bookCount: row.bookCount,
+      workCount: row.workCount,
+      readCount: row.readCount,
+      readingCount: row.readingCount ?? 0,
+      kind,
+      firstYear,
+      lastYear,
+      undatedCount,
+    };
     if (kind === 'periodical') {
       return { id: row.id, name: row.name, ...counts, expectedBookCount: null, authors: [], indices: [], members: [] };
     }
@@ -443,6 +477,9 @@ export class SeriesRepository {
     sort: SeriesBookSort;
     order: SortDirection;
     libraryIds: number[];
+    userId: number;
+    readState?: SeriesBookReadState;
+    anchorBookId?: number;
     contentFilters?: ContentFilterRules;
     /** Fold linked editions into the one this user read last, else the main one. */
     collapseLinked?: { userId: number };
@@ -450,9 +487,10 @@ export class SeriesRepository {
     unitClass?: SeriesUnitClass;
     /** Only issues of one year of a magazine, or those without a date. */
     year?: IssueYear;
-  }): Promise<{ bookIds: number[]; total: number; bookTotal: number }> {
+  }): Promise<{ bookIds: number[]; total: number; bookTotal: number; page: number }> {
     const libraryFilter = this.buildLibraryFilter(params.libraryIds);
     const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
+    if (params.readState === 'unread') filterClauses.push(not(this.buildReadByUserCondition(params.userId)));
     const orderBy = this.buildBookSortExpression(params.sort, params.order, params.kind);
     if (params.collapseLinked) {
       return this.findBookIdsLinkCollapsed({ ...params, userId: params.collapseLinked.userId, filterClauses, orderBy });
@@ -460,6 +498,7 @@ export class SeriesRepository {
     const unitFilter = params.unitClass ? seriesUnitClassFilter(bookSeriesMemberships.seriesUnit, params.unitClass) : undefined;
     const yearFilter = params.year === undefined ? undefined : issueYearFilter(bookSeriesMemberships.seriesOrderDate, params.year);
     const where = and(eq(bookSeriesMemberships.seriesId, params.seriesId), unitFilter, yearFilter, libraryFilter, ...filterClauses)!;
+    const page = await this.resolveAnchorPage(where, orderBy, params);
 
     const [dataRows, [{ total }]] = await Promise.all([
       this.db
@@ -470,7 +509,7 @@ export class SeriesRepository {
         .where(where)
         .orderBy(...orderBy)
         .limit(params.size)
-        .offset(params.page * params.size),
+        .offset(page * params.size),
       this.db
         .select({ total: count() })
         .from(books)
@@ -479,7 +518,94 @@ export class SeriesRepository {
         .where(where),
     ]);
 
-    return { bookIds: dataRows.map((r) => r.id), total: Number(total), bookTotal: Number(total) };
+    return { bookIds: dataRows.map((r) => r.id), total: Number(total), bookTotal: Number(total), page };
+  }
+
+  /**
+   * Books of one series the user has not marked read, limited to those numbered at or below
+   * `upToIndex` in this series when it is given. The index is compared on this series'
+   * membership only, so a book that also sits early in another series is not caught, and
+   * unnumbered books are included only when the whole series is being marked.
+   */
+  async findUnreadBookIds(params: {
+    seriesId: number;
+    userId: number;
+    libraryIds: number[];
+    upToIndex?: string;
+    contentFilters?: ContentFilterRules;
+  }): Promise<number[]> {
+    const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
+    const conditions: SQL[] = [
+      eq(bookSeriesMemberships.seriesId, params.seriesId),
+      this.buildLibraryFilter(params.libraryIds),
+      ...filterClauses,
+      not(this.buildReadByUserCondition(params.userId)),
+    ];
+    if (params.upToIndex !== undefined) {
+      conditions.push(compareSeriesIndexSql(bookSeriesMemberships.seriesIndex, '<=', params.upToIndex));
+    }
+
+    const rows = await this.db
+      .selectDistinct({ id: books.id })
+      .from(books)
+      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id))
+      .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .where(and(...conditions));
+
+    return rows.map((row) => row.id);
+  }
+
+  private buildReadByUserCondition(userId: number): SQL {
+    return sql`EXISTS (
+      SELECT 1 FROM ${userBookStatus}
+      WHERE ${userBookStatus.bookId} = ${books.id} AND ${userBookStatus.userId} = ${userId} AND ${userBookStatus.status} = 'read'
+    )`;
+  }
+
+  /**
+   * The page of the series listing that holds `anchorBookId`, so a "jump to" can open the list
+   * there instead of paging through every earlier chapter. Only the series-order sort can be
+   * anchored; any other sort, or an anchor outside the filtered set, keeps the requested page.
+   */
+  private async resolveAnchorPage(where: SQL, orderBy: SQL[], params: AnchoredPage): Promise<number> {
+    if (params.sort !== 'seriesIndex' || params.anchorBookId === undefined) return params.page;
+
+    const placed = this.db
+      .select({ id: books.id, position: anchorPosition(orderBy).as('position') })
+      .from(books)
+      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id))
+      .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .where(where)
+      .as('placed');
+    const [anchor] = await this.db.select({ position: placed.position }).from(placed).where(eq(placed.id, params.anchorBookId)).limit(1);
+
+    return anchor ? Math.floor((Number(anchor.position) - 1) / params.size) : params.page;
+  }
+
+  /**
+   * The book the user should continue a series with, and the file the reader should open for it.
+   * Same rule as the series list's up-next pointer; see {@link fetchNextMembers}.
+   */
+  async findContinueTarget(params: {
+    seriesId: number;
+    userId: number;
+    libraryIds: number[];
+    formats: string[];
+    contentFilters?: ContentFilterRules;
+  }): Promise<SeriesContinueRow | null> {
+    const next = (await this.fetchNextMembers([params.seriesId], params.libraryIds, params.userId, params.contentFilters)).get(params.seriesId);
+    if (!next) return null;
+    if (params.formats.length === 0) return { ...next, fileId: null, format: null };
+
+    const [file] = await this.db
+      .select({ fileId: bookFiles.id, format: bookFiles.format })
+      .from(bookFiles)
+      .innerJoin(books, eq(books.id, bookFiles.bookId))
+      .where(and(eq(bookFiles.bookId, next.bookId), eq(bookFiles.role, 'content'), inArray(sql`lower(${bookFiles.format})`, params.formats)))
+      .orderBy(sql`(${bookFiles.id} = ${books.primaryFileId}) DESC`, sql`${bookFiles.sortOrder} ASC NULLS LAST`, asc(bookFiles.id))
+      .limit(1);
+
+    return { ...next, fileId: file?.fileId ?? null, format: file?.format ?? null };
   }
 
   /**
@@ -491,6 +617,8 @@ export class SeriesRepository {
     seriesId: number;
     page: number;
     size: number;
+    sort: SeriesBookSort;
+    anchorBookId?: number;
     libraryIds: number[];
     userId: number;
     filterClauses: SQL[];
@@ -498,7 +626,7 @@ export class SeriesRepository {
     unitClass?: SeriesUnitClass;
     /** Only issues of one year of a magazine, or those without a date. */
     year?: IssueYear;
-  }): Promise<{ bookIds: number[]; total: number; bookTotal: number }> {
+  }): Promise<{ bookIds: number[]; total: number; bookTotal: number; page: number }> {
     const unitFilter = params.unitClass ? sql` AND ${seriesUnitClassFilter(sql.raw('bsm.series_unit'), params.unitClass)}` : sql``;
     const inSeries = sql`${books.id} IN (SELECT bsm.book_id FROM book_series_memberships bsm WHERE bsm.series_id = ${params.seriesId}${unitFilter})`;
     const visibleWhere = and(inSeries, this.buildLibraryFilter(params.libraryIds), ...params.filterClauses)!;
@@ -511,17 +639,29 @@ export class SeriesRepository {
       params.year === undefined
         ? LINK_FOLDED_COUNT_SQL
         : sql`(SELECT count(*) FROM link_members WHERE matched_members > 1 AND pref_rn > 1 AND ${ofYear(sql`link_members.id`)})`;
+    const shown = sql`
+          FROM ${books}
+          INNER JOIN ${bookSeriesMemberships} ON ${bookSeriesMemberships.bookId} = ${books.id} AND ${bookSeriesMemberships.seriesId} = ${params.seriesId}
+          LEFT JOIN ${bookMetadata} ON ${bookMetadata.bookId} = ${books.id}
+          WHERE ${visibleWhere}${inYear} AND ${LINK_FOLDED_BY_PREFERENCE_SQL}`;
+    let pageNumber = params.page;
+    if (params.sort === 'seriesIndex' && params.anchorBookId !== undefined) {
+      const anchor = await this.db.execute<{ position: string }>(sql`
+        WITH ${members}
+        placed AS (SELECT ${books.id} AS id, ${anchorPosition(params.orderBy)} AS position ${shown})
+        SELECT position FROM placed WHERE id = ${params.anchorBookId}
+      `);
+      const position = anchor.rows[0]?.position;
+      if (position !== undefined) pageNumber = Math.floor((Number(position) - 1) / params.size);
+    }
     const [page, counts] = await Promise.all([
       this.db.execute<{ id: number }>(sql`
         WITH ${members}
         page AS (
           SELECT ${books.id} AS id
-          FROM ${books}
-          INNER JOIN ${bookSeriesMemberships} ON ${bookSeriesMemberships.bookId} = ${books.id} AND ${bookSeriesMemberships.seriesId} = ${params.seriesId}
-          LEFT JOIN ${bookMetadata} ON ${bookMetadata.bookId} = ${books.id}
-          WHERE ${visibleWhere}${inYear} AND ${LINK_FOLDED_BY_PREFERENCE_SQL}
+          ${shown}
           ORDER BY ${sql.join(params.orderBy, sql`, `)}
-          LIMIT ${params.size} OFFSET ${params.page * params.size}
+          LIMIT ${params.size} OFFSET ${pageNumber * params.size}
         )
         SELECT id FROM page
       `),
@@ -538,7 +678,7 @@ export class SeriesRepository {
     ]);
     const bookTotal = Number(counts.rows[0]?.book_total ?? 0);
     const total = bookTotal - Number(counts.rows[0]?.folded_count ?? 0);
-    return { bookIds: page.rows.map((row) => Number(row.id)), total, bookTotal };
+    return { bookIds: page.rows.map((row) => Number(row.id)), total, bookTotal, page: pageNumber };
   }
 
   /** Works behind each series' books: linked editions count once. One grouped query for the page. */
@@ -593,12 +733,14 @@ export class SeriesRepository {
 
     // Mirrors the ascending series order, where unindexed books sort after every indexed one:
     // an indexed book can be followed by an unindexed one, an unindexed one only by another.
+    const tieAfter =
+      current.kind === 'periodical' ? gt(books.id, params.bookId) : followsByPublishedDateThenId(current.publishedDate, params.bookId);
     const laterInRun =
       current.seriesIndex === null
-        ? and(isNull(bookSeriesMemberships.seriesIndex), gt(books.id, params.bookId))!
+        ? and(isNull(bookSeriesMemberships.seriesIndex), tieAfter)!
         : or(
             compareSeriesIndexSql(bookSeriesMemberships.seriesIndex, '>', current.seriesIndex),
-            and(compareSeriesIndexSql(bookSeriesMemberships.seriesIndex, '>=', current.seriesIndex), gt(books.id, params.bookId)),
+            and(compareSeriesIndexSql(bookSeriesMemberships.seriesIndex, '>=', current.seriesIndex), tieAfter),
             isNull(bookSeriesMemberships.seriesIndex),
           )!;
     // Runs read in order, so the last issue of v2 leads to the first of v3.
@@ -623,7 +765,7 @@ export class SeriesRepository {
     const sameClass = seriesUnitClassFilter(bookSeriesMemberships.seriesUnit, seriesUnitClass(current.unit));
     // Unplaced books close the series, so every line ends in them and they lead only to each other.
     const follows = isUnplacedInSeries(current)
-      ? and(unplacedInSeries, gt(books.id, params.bookId))!
+      ? and(unplacedInSeries, tieAfter)!
       : or(unplacedInSeries, and(sameClass, afterCurrent))!;
     const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
 
@@ -653,7 +795,9 @@ export class SeriesRepository {
       )
       .where(and(eq(bookSeriesMemberships.seriesId, params.seriesId), eq(books.status, 'present'), libraryFilter, follows, ...filterClauses))
       .orderBy(
-        ...(current.kind === 'periodical' ? magazineIssueOrderBy(bookSeriesMemberships, 'ASC') : seriesIndexOrderBy(bookSeriesMemberships, 'ASC')),
+        ...(current.kind === 'periodical'
+          ? magazineIssueOrderBy(bookSeriesMemberships, 'ASC')
+          : seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC')),
         asc(books.id),
         sql`(${bookFiles.id} = ${books.primaryFileId}) DESC`,
         sql`${bookFiles.sortOrder} ASC NULLS LAST`,
@@ -715,7 +859,11 @@ export class SeriesRepository {
           isNotNull(bookMetadata.coverSource),
         ),
       )
-      .orderBy(bookSeriesMemberships.seriesId, ...seriesIndexOrderBy(bookSeriesMemberships, 'ASC'), asc(books.addedAt));
+      .orderBy(
+        bookSeriesMemberships.seriesId,
+        ...seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC'),
+        asc(books.addedAt),
+      );
 
     const result = new Map<number, number[]>();
     for (const row of rows) {
@@ -765,7 +913,10 @@ export class SeriesRepository {
     if (seriesIds.length === 0) return new Map();
 
     const filterClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
-    const orderInWindow = sql.join([...seriesIndexOrderBy(bookSeriesMemberships, 'ASC'), sql`${books.addedAt} ASC`, sql`${books.id} ASC`], sql`, `);
+    const orderInWindow = sql.join(
+      [...seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC'), sql`${books.addedAt} ASC`, sql`${books.id} ASC`],
+      sql`, `,
+    );
 
     const ranked = this.db
       .select({
@@ -816,6 +967,103 @@ export class SeriesRepository {
       if (row.libraryName && !entry.libraryNames.includes(row.libraryName)) entry.libraryNames.push(row.libraryName);
     }
     for (const entry of result.values()) entry.libraryNames.sort((a, b) => a.localeCompare(b));
+    return result;
+  }
+
+  /**
+   * The book each series continues with. This is the one rule for "next" in a series:
+   *
+   * 1. Find the furthest book, in series order, the user has read or is reading.
+   * 2. If that book is in progress, it is next. Otherwise the first book after it that is not
+   *    read is next.
+   * 3. If everything after it is read, fall back to the first unread book anywhere in the
+   *    series, so a skipped chapter is still offered.
+   * 4. A series nobody has started continues with its first book.
+   *
+   * A stale "reading" mark on an early chapter therefore does not pull the user back once they
+   * have read past it. It runs over every member in SQL rather than the capped ladder scan, so a
+   * series of thousands of chapters still gets a pointer, and it orders exactly like the
+   * series-order listing so the detail page can jump to it.
+   */
+  private async fetchNextMembers(
+    seriesIds: number[],
+    libraryIds: number[],
+    userId: number,
+    contentFilters?: ContentFilterRules,
+  ): Promise<Map<number, SeriesNextMemberRow>> {
+    if (seriesIds.length === 0) return new Map();
+
+    const filterClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
+    const orderInSeries = sql.join(
+      [...seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC'), sql`${books.id} ASC`],
+      sql`, `,
+    );
+
+    const ranked = this.db
+      .select({
+        seriesId: bookSeriesMemberships.seriesId,
+        bookId: books.id,
+        seriesIndex: bookSeriesMemberships.seriesIndex,
+        unit: bookSeriesMemberships.seriesUnit,
+        volumeIndex: bookSeriesMemberships.seriesVolumeIndex,
+        title: bookMetadata.title,
+        status: userBookStatus.status,
+        position: sql<number>`row_number() over (partition by ${bookSeriesMemberships.seriesId} order by ${orderInSeries})`.as('position'),
+      })
+      .from(books)
+      .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id))
+      .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .where(and(inArray(bookSeriesMemberships.seriesId, seriesIds), this.buildLibraryFilter(libraryIds), ...filterClauses))
+      .as('next_ranked');
+
+    const anchored = this.db
+      .select({
+        seriesId: ranked.seriesId,
+        bookId: ranked.bookId,
+        seriesIndex: ranked.seriesIndex,
+        unit: ranked.unit,
+        volumeIndex: ranked.volumeIndex,
+        title: ranked.title,
+        status: ranked.status,
+        position: ranked.position,
+        furthest: sql<
+          number | null
+        >`max(CASE WHEN ${ranked.status} IN ('read', 'reading') THEN ${ranked.position} END) over (partition by ${ranked.seriesId})`.as('furthest'),
+      })
+      .from(ranked)
+      .as('next_anchored');
+
+    const rows = await this.db
+      .selectDistinctOn([anchored.seriesId], {
+        seriesId: anchored.seriesId,
+        bookId: anchored.bookId,
+        seriesIndex: anchored.seriesIndex,
+        unit: anchored.unit,
+        volumeIndex: anchored.volumeIndex,
+        title: anchored.title,
+        status: anchored.status,
+      })
+      .from(anchored)
+      .where(sql`${anchored.status} IS DISTINCT FROM 'read'`)
+      .orderBy(
+        anchored.seriesId,
+        sql`CASE WHEN ${anchored.furthest} IS NULL OR ${anchored.position} >= ${anchored.furthest} THEN 0 ELSE 1 END`,
+        anchored.position,
+      );
+
+    const result = new Map<number, SeriesNextMemberRow>();
+    for (const row of rows) {
+      if (row.seriesId == null) continue;
+      result.set(row.seriesId, {
+        bookId: row.bookId,
+        seriesIndex: row.seriesIndex,
+        unit: row.unit,
+        volumeIndex: row.volumeIndex,
+        title: row.title,
+        status: row.status,
+      });
+    }
     return result;
   }
 
@@ -877,12 +1125,24 @@ export class SeriesRepository {
       case 'seriesIndex':
       default:
         return [
-          ...(kind === 'periodical' ? magazineIssueOrderBy(m, direction) : seriesIndexOrderBy(m, direction)),
+          ...(kind === 'periodical' ? magazineIssueOrderBy(m, direction) : seriesReadingOrderBy(m, bookMetadata.publishedDate, direction)),
           ...(order === 'asc' ? [] : [sql`CASE WHEN ${m.seriesOrderDate} IS NOT NULL THEN ${books.id} END DESC`]),
           asc(books.id),
         ];
     }
   }
+}
+
+/** One-based place of a book in a listing with this order. */
+function anchorPosition(orderBy: SQL[]): SQL<number> {
+  return sql<number>`row_number() OVER (ORDER BY ${sql.join(orderBy, sql`, `)})`;
+}
+
+/** Rows after (`date`, `id`) among books sharing one series label, in ascending series order. */
+function followsByPublishedDateThenId(date: string | null, id: number): SQL {
+  const published = bookMetadata.publishedDate;
+  if (date === null) return and(isNull(published), gt(books.id, id))!;
+  return or(gt(published, date), isNull(published), and(eq(published, date), gt(books.id, id)))!;
 }
 
 function seriesSearchScore(

@@ -113,8 +113,8 @@ export function seriesIndexOrderBySql(alias: string | null, direction: SqlSortDi
 
 /**
  * Which book stands for a grouped series: the first of a book series, the newest issue of a
- * magazine, as `seriesIndexOrderBy` descending and the book id have it. The rows carry `is_periodical`
- * and `added_at` beside the position columns. Undated issues follow the dated ones, highest number first.
+ * magazine, as `seriesIndexOrderBy` descending and the book id have it. The rows carry `is_periodical`,
+ * `published_date` and `added_at` beside the position columns. Undated issues follow the dated ones, highest number first.
  * Packed into one key, so a library without magazines pays for a single null comparison.
  */
 export function seriesLeadOrderBySql(alias: string): string {
@@ -126,10 +126,10 @@ export function seriesLeadOrderBySql(alias: string): string {
       ${numberParts(`${alias}.series_index`, `CASE WHEN ${alias}.series_order_date IS NULL THEN -1 ELSE 1e30 END`)},
       (CASE WHEN ${alias}.series_order_date IS NULL THEN -${alias}.id ELSE ${alias}.id END)::numeric
     ] END DESC NULLS LAST`;
-  return `${newestFirst}, ${seriesIndexOrderBySql(alias, 'ASC')}, ${alias}.added_at ASC, ${alias}.id ASC`;
+  return `${newestFirst}, ${seriesIndexOrderBySql(alias, 'ASC')}, ${alias}.published_date ASC NULLS LAST, ${alias}.added_at ASC, ${alias}.id ASC`;
 }
 
-/** The last book of a series, for rows with `added_at` and `id`: the newest issue, else the highest number. Unnumbered and undated books never count as the latest. */
+/** The last book of a series, for rows with `published_date`, `added_at` and `id`: the newest issue, else the highest number. Unnumbered and undated books never count as the latest. */
 export function seriesLatestOrderBySql(alias: string): string {
   const prefix = `${alias}.`;
   return [
@@ -139,6 +139,7 @@ export function seriesLatestOrderBySql(alias: string): string {
     `(${prefix}series_order_date IS NOT NULL AND ${prefix}series_index IS NULL) DESC`,
     `${seriesIndexSortKeySql(`${prefix}series_index`)} DESC NULLS LAST`,
     `${prefix}series_index COLLATE "C" DESC NULLS LAST`,
+    `${prefix}published_date DESC NULLS LAST`,
     `${prefix}added_at DESC`,
     `${prefix}id DESC`,
   ].join(', ');
@@ -147,6 +148,19 @@ export function seriesLatestOrderBySql(alias: string): string {
 /** Compares a run column with a run, where null is the run of chapters that name no volume. */
 export function compareSeriesVolumeSql(column: SQLWrapper, operator: SeriesIndexComparisonOperator, value: string | null): SQL {
   return sql`${seriesVolumeSortKey(column)} ${sql.raw(operator)} ${seriesVolumeSortKey(sql`${value}::text`)}`;
+}
+
+/**
+ * Series reading order: series order, then the release date. Web serials leave many chapters
+ * unnumbered or share one index across several, and those ties read in release order rather than
+ * in whatever order they happened to be imported.
+ */
+export function seriesReadingOrderBy(columns: SeriesOrderColumns, publishedDate: SQLWrapper, direction: SqlSortDirection): SQL[] {
+  return [...seriesIndexOrderBy(columns, direction), publishedDateOrderBy(publishedDate, direction)];
+}
+
+export function publishedDateOrderBy(publishedDate: SQLWrapper, direction: SqlSortDirection): SQL {
+  return sql`${publishedDate} ${sql.raw(direction)} NULLS LAST`;
 }
 
 export function compareSeriesIndexSql(column: SQLWrapper, operator: SeriesIndexComparisonOperator, value: string): SQL {

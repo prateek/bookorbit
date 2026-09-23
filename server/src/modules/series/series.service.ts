@@ -3,8 +3,10 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import type {
   BooksPage,
   SeriesBooksPage,
+  SeriesContinueTarget,
   SeriesDetail,
   SeriesKindCounts,
+  SeriesMarkReadResponse,
   SeriesNextBookResponse,
   SeriesPage,
   SeriesSummary,
@@ -26,15 +28,18 @@ import { MAX_OFFSET_ROWS, isOffsetWithinLimit } from '../../common/constants/pag
 import { withoutHiddenLibraries } from '../../common/library-visibility/library-visibility';
 import type { RequestUser } from '../../common/types/request-user';
 import { normalizeSeriesTotalBooks } from '../../common/utils/series-total-books.utils';
+import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { assembleBookCards } from '../book/utils/assemble-book-cards';
 import { BookReadService } from '../book/book-read.service';
 import { BookCoverStore, pickCoverVersions } from '../book-cover-store/book-cover-store.service';
+import { BookService } from '../book/book.service';
 import { LibraryService } from '../library/library.service';
 import { FindNextSeriesBookDto } from './dto/find-next-series-book.dto';
 import { ListSeriesBooksDto } from './dto/list-series-books.dto';
 import { ListSeriesDto } from './dto/list-series.dto';
+import { MarkSeriesReadDto } from './dto/mark-series-read.dto';
 import { MagazineService } from './magazine.service';
-import { SeriesRepository, type SeriesVolumeMember } from './series.repository';
+import { SeriesRepository, type SeriesContinueRow, type SeriesVolumeMember } from './series.repository';
 import { computeSeriesClassGaps, computeSeriesGaps } from './utils/series-gaps.utils';
 import { buildVolumeLadder, countSeriesVolumes } from './utils/series-ladder.utils';
 
@@ -61,6 +66,7 @@ export class SeriesService {
     private readonly libraryService: LibraryService,
     private readonly coverStore: BookCoverStore,
     private readonly magazineService: MagazineService,
+    private readonly bookService: BookService,
   ) {}
 
   private assertPaginationWindow(page: number, size: number): void {
@@ -139,11 +145,12 @@ export class SeriesService {
         volumesTruncated: ladder.truncated,
         gaps: ladder.gaps.slice(0, SERIES_GAP_PREVIEW_LIMIT),
         gapCount: ladder.gaps.length,
-        nextBookId: ladder.next?.bookId ?? null,
-        nextIndex: ladder.next?.index ?? null,
-        nextTitle: ladder.next?.title ?? null,
-        nextUnit: ladder.next?.unit ?? null,
-        nextVolumeIndex: ladder.next?.volumeIndex ?? null,
+        nextBookId: row.next?.bookId ?? null,
+        nextIndex: row.next?.seriesIndex ?? null,
+        nextTitle: row.next?.title ?? null,
+        nextStatus: row.next ? toNextStatus(row.next.status) : null,
+        nextUnit: row.next?.unit ?? null,
+        nextVolumeIndex: row.next ? seriesRunOf(row.next.unit, row.next.volumeIndex) : null,
         ...countUnits({
           bookCount: row.bookCount,
           chapter: row.chapterCount,
@@ -271,6 +278,7 @@ export class SeriesService {
             readCount: 0,
             ownedVolumeCount: 0,
             readVolumeCount: 0,
+            readingCount: 0,
             authors: existsInAnyLibrary.authors,
             possibleGaps: [],
             expectedBookCount: existsInAnyLibrary.expectedBookCount ?? null,
@@ -284,6 +292,7 @@ export class SeriesService {
             undatedCount: 0,
             latestIssue: null,
             readingIssue: null,
+            next: null,
           };
           return { items: [], total: 0, page, size, seriesInfo: emptyInfo };
         }
@@ -291,20 +300,36 @@ export class SeriesService {
       throw new NotFoundException('Series not found');
     }
 
-    const bookPage = await this.seriesRepo.findBookIds({
-      seriesId,
-      kind: detail.kind,
-      page,
-      size,
-      sort: dto.sort ?? 'seriesIndex',
-      order: dto.order ?? 'asc',
-      libraryIds: listedLibraryIds,
-      contentFilters: user.isSuperuser ? undefined : user.contentFilters,
-      ...(dto.collapseLinked === true ? { collapseLinked: { userId: user.id } } : {}),
-      ...(dto.unit ? { unitClass: dto.unit } : {}),
-      ...(dto.year === undefined ? {} : { year: dto.year }),
-    });
     const isMagazine = detail.kind === 'periodical';
+    const contentFilters = user.isSuperuser ? undefined : user.contentFilters;
+    const [bookPage, continueRow] = await Promise.all([
+      this.seriesRepo.findBookIds({
+        seriesId,
+        kind: detail.kind,
+        page,
+        size,
+        sort: dto.sort ?? 'seriesIndex',
+        order: dto.order ?? 'asc',
+        libraryIds: listedLibraryIds,
+        userId: user.id,
+        readState: dto.readState,
+        anchorBookId: dto.anchorBookId,
+        contentFilters,
+        ...(dto.collapseLinked === true ? { collapseLinked: { userId: user.id } } : {}),
+        ...(dto.unit ? { unitClass: dto.unit } : {}),
+        ...(dto.year === undefined ? {} : { year: dto.year }),
+      }),
+      // A magazine has no next book; its page carries the issue being read instead.
+      isMagazine
+        ? null
+        : this.seriesRepo.findContinueTarget({
+            seriesId,
+            userId: user.id,
+            libraryIds: listedLibraryIds,
+            formats: [...READER_OPENABLE_FORMATS],
+            contentFilters,
+          }),
+    ]);
     const members = detail.members ?? [];
     // A series with nothing classified keeps exactly the gaps it always had.
     const {
@@ -376,6 +401,7 @@ export class SeriesService {
       readCount: detail.readCount,
       ownedVolumeCount: volumeCounts.ownedVolumeCount,
       readVolumeCount: volumeCounts.readVolumeCount,
+      readingCount: detail.readingCount,
       authors: detail.authors,
       possibleGaps,
       expectedBookCount: detail.expectedBookCount ?? null,
@@ -388,6 +414,7 @@ export class SeriesService {
       firstYear: detail.firstYear,
       lastYear: detail.lastYear,
       undatedCount: isMagazine ? detail.undatedCount : 0,
+      next: toContinueTarget(continueRow),
       // Only the first page of a listing draws them; a year's panel and later pages ask for issues alone.
       ...(isMagazine && page === 0 && dto.year === undefined ? await this.magazineService.findPageIssues(user, seriesId, listedLibraryIds) : {}),
     };
@@ -396,7 +423,7 @@ export class SeriesService {
       items,
       total: bookPage.total,
       ...(dto.collapseLinked === true ? { bookTotal: bookPage.bookTotal, workTotal: bookPage.total } : {}),
-      page,
+      page: bookPage.page,
       size,
       seriesInfo,
     };
@@ -435,6 +462,45 @@ export class SeriesService {
         ...(row.issue ? { issue: row.issue } : {}),
       },
     };
+  }
+
+  /**
+   * Marks a series read, or only its books numbered up to `upToIndex`, so a reader catching up on
+   * a long serial does not tick chapters one by one. Books already read are left alone, which keeps
+   * their finish dates.
+   */
+  async markRead(user: RequestUser, seriesId: number, dto: MarkSeriesReadDto): Promise<SeriesMarkReadResponse> {
+    const event = 'series.mark_read';
+    const startedAt = Date.now();
+    const upToIndex = dto.upToIndex ?? 'all';
+    this.logger.log(
+      `[${event}] [start] seriesId=${seriesId} userId=${user.id} upToIndex=${upToIndex} libraryId=${dto.libraryId ?? 'all'} - mark series read started`,
+    );
+    try {
+      const libraryIds = await this.resolveLibraryIds(user, dto.libraryId);
+      if (libraryIds.length === 0) throw new NotFoundException('Series not found');
+
+      const bookIds = await this.seriesRepo.findUnreadBookIds({
+        seriesId,
+        userId: user.id,
+        libraryIds,
+        upToIndex: dto.upToIndex,
+        contentFilters: user.isSuperuser ? undefined : user.contentFilters,
+      });
+      if (bookIds.length > 0) await this.bookService.bulkSetStatus(bookIds, { status: 'read' }, user);
+
+      this.logger.log(
+        `[${event}] [end] seriesId=${seriesId} userId=${user.id} upToIndex=${upToIndex} durationMs=${Date.now() - startedAt} updated=${bookIds.length} - mark series read completed`,
+      );
+      return { updated: bookIds.length };
+    } catch (err) {
+      const errorClass = err instanceof Error ? err.constructor.name : 'UnknownError';
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `[${event}] [fail] seriesId=${seriesId} userId=${user.id} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${sanitizeLogValue(message)}" - mark series read failed`,
+      );
+      throw err;
+    }
   }
 
   /** A library filter wins; otherwise the Series page reads every visible library not hidden from it. */
@@ -481,4 +547,20 @@ function countMemberUnits(bookCount: number, members: readonly SeriesVolumeMembe
     chapterRead: chapters.filter((member) => member.status === 'read').length,
     unplacedRead: unplaced.filter((member) => member.status === 'read').length,
   });
+}
+
+function toNextStatus(status: string | null): 'reading' | 'unread' {
+  return status === 'reading' ? 'reading' : 'unread';
+}
+
+function toContinueTarget(row: SeriesContinueRow | null): SeriesContinueTarget | null {
+  if (!row) return null;
+  return {
+    bookId: row.bookId,
+    title: row.title,
+    seriesIndex: row.seriesIndex,
+    status: toNextStatus(row.status),
+    fileId: row.fileId,
+    format: row.format,
+  };
 }

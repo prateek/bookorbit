@@ -4,6 +4,7 @@ import { PATH_METADATA } from '@nestjs/common/constants';
 
 import { PERMISSION_KEY } from '../../common/decorators/require-permission.decorator';
 import type { RequestUser } from '../../common/types/request-user';
+import { FORBIDDEN_PERMISSION_KEY } from '../../common/decorators/forbid-permission.decorator';
 import { SeriesController } from './series.controller';
 import { EMPTY_CONTENT_FILTER_RULES, Permission } from '@bookorbit/types';
 
@@ -33,6 +34,7 @@ function makeController() {
     findBooks: vi.fn(),
     findNextBook: vi.fn(),
     countByKind: vi.fn(),
+    markRead: vi.fn(),
   };
   const magazineService = {
     findYears: vi.fn(),
@@ -138,6 +140,20 @@ describe('SeriesController', () => {
       findYears: undefined,
       findBooks: undefined,
       findNextBook: undefined,
+    });
+  });
+
+  it('markRead delegates to service and is closed to demo-restricted accounts', async () => {
+    const { controller, seriesService } = makeController();
+    const user = makeUser();
+    seriesService.markRead.mockResolvedValue({ updated: 12 });
+
+    const result = await controller.markRead(user, 42, { upToIndex: '12' });
+
+    expect(seriesService.markRead).toHaveBeenCalledWith(user, 42, { upToIndex: '12' });
+    expect(result).toEqual({ updated: 12 });
+    expect(Reflect.getMetadata(FORBIDDEN_PERMISSION_KEY, SeriesController.prototype.markRead)).toMatchObject({
+      permission: Permission.DemoRestricted,
     });
   });
 });

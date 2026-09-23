@@ -27,7 +27,7 @@ import type { PatternSeriesMembership } from '../../common/utils/pattern-tokens.
 import { rankFileRowsByBook, rankFilesByFormatPriority } from '../../common/utils/primary-file-selection.utils';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { excludeAudioOnlyBooks } from '../../common/utils/audio-only-book-sql.utils';
-import { seriesIndexOrderBy } from '../../common/utils/series-index-sql.utils';
+import { seriesReadingOrderBy } from '../../common/utils/series-index-sql.utils';
 import { OpdsCollectionRepository } from './opds-collection.repository';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -110,8 +110,16 @@ const OPDS_SORT_MAP: Record<Exclude<OpdsSortOrder, LastReadSortOrder>, SQL[]> = 
     sql`${bookMetadata.title} ASC NULLS LAST`,
     sql`${books.id} ASC`,
   ],
-  series_asc: [sql`${bookMetadata.seriesName} ASC NULLS LAST`, ...seriesIndexOrderBy(bookMetadata, 'ASC'), sql`${books.id} ASC`],
-  series_desc: [sql`${bookMetadata.seriesName} DESC NULLS LAST`, ...seriesIndexOrderBy(bookMetadata, 'DESC'), sql`${books.id} ASC`],
+  series_asc: [
+    sql`${bookMetadata.seriesName} ASC NULLS LAST`,
+    ...seriesReadingOrderBy(bookMetadata, bookMetadata.publishedDate, 'ASC'),
+    sql`${books.id} ASC`,
+  ],
+  series_desc: [
+    sql`${bookMetadata.seriesName} DESC NULLS LAST`,
+    ...seriesReadingOrderBy(bookMetadata, bookMetadata.publishedDate, 'DESC'),
+    sql`${books.id} ASC`,
+  ],
 };
 
 const READ_STATUS_BUCKETS = {
@@ -979,7 +987,11 @@ export class OpdsBookService {
     filterClauses: SQL[],
   ): Promise<Map<number, { authorNames: string[]; memberStates: CatalogReadBucket[]; previews: OpdsPreviewBookRow[] }>> {
     if (seriesIds.length === 0) return new Map();
-    const memberOrder = [...seriesIndexOrderBy(bookSeriesMemberships, 'ASC'), sql`${bookMetadata.title} ASC NULLS LAST`, sql`${books.id} ASC`];
+    const memberOrder = [
+      ...seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC'),
+      sql`${bookMetadata.title} ASC NULLS LAST`,
+      sql`${books.id} ASC`,
+    ];
 
     const ranked = this.db
       .select({
@@ -1642,7 +1654,11 @@ export class OpdsBookService {
 
   private buildContextSeriesOrder(sortOrder: OpdsSortOrder): SQL[] {
     const direction = sortOrder === 'series_desc' ? 'DESC' : 'ASC';
-    return [...seriesIndexOrderBy(bookSeriesMemberships, direction), sql`${bookMetadata.title} ASC NULLS LAST`, sql`${books.id} ASC`];
+    return [
+      ...seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, direction),
+      sql`${bookMetadata.title} ASC NULLS LAST`,
+      sql`${books.id} ASC`,
+    ];
   }
 
   private fetchContextSeriesRows(bookIds: number[], filter: SeriesFilter): Promise<ContextSeriesRow[]> {

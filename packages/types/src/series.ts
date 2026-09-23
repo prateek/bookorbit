@@ -94,10 +94,15 @@ export type SeriesSummary = {
   /** Missing numbers, capped at {@link SERIES_GAP_PREVIEW_LIMIT}. */
   gaps: number[];
   gapCount: number;
-  /** The volume to open next: the one in progress, else the first unread. */
+  /**
+   * The volume to open next: the furthest one in progress, else the first unread after the
+   * furthest read one, else the first unread anywhere. Covers the whole series, however long.
+   */
   nextBookId: number | null;
   nextIndex: SeriesIndex | null;
   nextTitle: string | null;
+  /** Whether the up-next volume is already in progress; absent or null when there is none. */
+  nextStatus?: "reading" | "unread" | null;
   /** The unit of the next book, so a client can say "Ch. 93". Absent from servers without `series-units`. */
   nextUnit?: SeriesUnit | null;
   /** The run of the next chapter or issue, so a client can say "v2 #3". Absent from servers without `series-runs`. */
@@ -273,6 +278,19 @@ export type SeriesPage = {
   facets: SeriesFacets;
 };
 
+/**
+ * Where to pick a series back up, by the same rule as {@link SeriesSummary.nextBookId}. `fileId`
+ * is the file the reader should open, or null when the book has no file the reader can open.
+ */
+export type SeriesContinueTarget = {
+  bookId: number;
+  title: string | null;
+  seriesIndex: SeriesIndex | null;
+  status: "reading" | "unread";
+  fileId: number | null;
+  format: string | null;
+};
+
 export type SeriesDetail = {
   id: number;
   name: string;
@@ -284,6 +302,8 @@ export type SeriesDetail = {
   ownedVolumeCount?: number;
   /** Owned logical volumes whose furthest status is read. */
   readVolumeCount?: number;
+  /** Books the user has in progress. */
+  readingCount: number;
   authors: string[];
   /** Missing volume numbers. Chapters and issues are in `chapterGaps` on servers with `series-units`. */
   possibleGaps: number[];
@@ -309,6 +329,8 @@ export type SeriesDetail = {
   latestIssue?: SeriesIssue | null;
   /** The issue opened last of those in progress. */
   readingIssue?: SeriesIssue | null;
+  /** Null once every book is read. */
+  next: SeriesContinueTarget | null;
 };
 
 export type SeriesBooksPage = BooksPage & {
@@ -332,4 +354,10 @@ export type SeriesNextBook = {
 
 export type SeriesNextBookResponse = {
   next: SeriesNextBook | null;
+};
+
+/** Result of marking a series, or its books up to a number, as read. */
+export type SeriesMarkReadResponse = {
+  /** Books that were not read before and now are. */
+  updated: number;
 };

@@ -11,7 +11,7 @@ import * as schema from '../../db/schema';
 import { authors, bookAuthors, bookFiles, bookGenres, bookMetadata, books, bookSeries, bookTags, genres, libraries, tags } from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { toBookIssue } from '../../common/utils/published-date-precision.utils';
-import { seriesIndexOrderBy } from '../../common/utils/series-index-sql.utils';
+import { seriesIndexOrderBy, seriesReadingOrderBy } from '../../common/utils/series-index-sql.utils';
 import { foldWorks, WORK_FOLD_OVERFETCH } from './recommendation-work-fold';
 
 type Db = NodePgDatabase<typeof schema>;
@@ -32,7 +32,9 @@ export interface ShelfViewer {
   openBookId: number;
 }
 const ANN_CANDIDATE_FETCH_LIMIT = 100;
-const SERIES_BOOKS_LIMIT = 50;
+const SERIES_WINDOW_BEFORE = 10;
+const SERIES_WINDOW_AFTER = 39;
+const SERIES_BOOKS_LIMIT = SERIES_WINDOW_BEFORE + 1 + SERIES_WINDOW_AFTER;
 const AUTHOR_BOOKS_LIMIT = 25;
 
 export interface SeriesBookRow {
@@ -213,7 +215,9 @@ export class RecommendationRepository {
    * Series members, one per work when `viewer` is given: the open book stands for its own editions,
    * which the client then drops along with it, and every other work shows the edition the viewer
    * would see in a library list. A magazine runs to thousands of issues, so it shows the ones around
-   * the open issue rather than its oldest.
+   * the open issue rather than its oldest. A book series shows a window in reading order around the open
+   * book: up to SERIES_WINDOW_BEFORE entries ahead of it and SERIES_WINDOW_AFTER after it, shifted so the
+   * page stays full at either end, because a long serial has far more entries than one window can show.
    */
   async findSeriesBooks(
     seriesId: number,
@@ -228,6 +232,11 @@ export class RecommendationRepository {
     const members = and(inArray(books.libraryId, libraryIds), eq(bookMetadata.seriesId, seriesId), ...filterClauses)!;
     // Folding keeps the first works, so overfetching around the open issue would fold it away.
     const limit = viewer && !magazine ? SERIES_BOOKS_LIMIT * WORK_FOLD_OVERFETCH : SERIES_BOOKS_LIMIT;
+
+    const readingOrder = magazine
+      ? [...seriesIndexOrderBy(bookMetadata, 'ASC'), asc(books.id)]
+      : [...seriesReadingOrderBy(bookMetadata, bookMetadata.publishedDate, 'ASC'), asc(bookMetadata.title), asc(books.id)];
+    const offset = magazine || viewer?.openBookId == null ? 0 : await this.findSeriesWindowOffset(members, readingOrder, viewer.openBookId);
 
     const fetched = await this.db
       .select({
@@ -253,7 +262,8 @@ export class RecommendationRepository {
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .leftJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
       .where(magazine ? inArray(books.id, this.issuesAround(members, magazine, limit / 2)) : members)
-      .orderBy(...seriesIndexOrderBy(bookMetadata, 'ASC'), ...(magazine ? [] : [asc(bookMetadata.title)]), asc(books.id))
+      .orderBy(...readingOrder)
+      .offset(offset)
       // Around an open issue come up to half a shelf on either side of its date, and a whole one sharing it.
       .limit(magazine ? limit * 2 + 1 : limit);
     const shelf = magazine ? aroundOpenIssue(fetched, magazine.openBookId, limit) : fetched;
@@ -405,6 +415,28 @@ export class RecommendationRepository {
     };
   }
 
+  private async findSeriesWindowOffset(scope: SQL | undefined, readingOrder: SQL[], anchorBookId: number): Promise<number> {
+    const ranked = this.db
+      .select({
+        bookId: books.id,
+        position: sql<number>`(row_number() over (order by ${sql.join(readingOrder, sql`, `)}))::int`.as('position'),
+        total: sql<number>`(count(*) over ())::int`.as('total'),
+      })
+      .from(books)
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .where(scope)
+      .as('ranked');
+
+    const [anchor] = await this.db
+      .select({ position: ranked.position, total: ranked.total })
+      .from(ranked)
+      .where(eq(ranked.bookId, anchorBookId))
+      .limit(1);
+
+    if (!anchor) return 0;
+    return seriesWindowOffset(Number(anchor.position), Number(anchor.total));
+  }
+
   private groupNamesByBook(rows: Array<{ bookId: number; name: string }>): Map<number, string[]> {
     const grouped = new Map<number, string[]>();
     for (const row of rows) {
@@ -414,4 +446,9 @@ export class RecommendationRepository {
     }
     return grouped;
   }
+}
+
+/** Zero-based offset of a series window around the 1-based `position`, kept full near either end. */
+export function seriesWindowOffset(position: number, total: number): number {
+  return Math.max(0, Math.min(position - 1 - SERIES_WINDOW_BEFORE, total - SERIES_BOOKS_LIMIT));
 }
