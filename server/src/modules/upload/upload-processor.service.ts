@@ -24,6 +24,7 @@ import { MetadataService } from '../metadata/metadata.service';
 import type { FiledSeriesVolume } from '../metadata/regex/regex-metadata.service';
 import { ScannerService } from '../scanner/scanner.service';
 import { METADATA_AUDIO_FORMATS } from '../metadata/metadata-extraction.service';
+import { NewBooksPushNotifier } from '../push/new-books-push.notifier';
 import { computeFileHash } from '../scanner/lib/hash';
 import { inspectEpubMediaOverlayFields } from '../reader/epub/epub-media-overlay-capability';
 
@@ -115,6 +116,7 @@ export class UploadProcessorService {
     @Optional() private readonly coverReconciler?: CoverSlotReconciler,
     @Optional() private readonly scanner?: ScannerService,
     @Optional() private readonly bookChanges?: BookChangesService,
+    @Optional() private readonly newBooksPush?: NewBooksPushNotifier,
   ) {}
 
   /**
@@ -258,6 +260,8 @@ export class UploadProcessorService {
       return { bookIds, createdBookIds, attachedFileIds, replacedPrimaries };
     });
     this.bookChanges?.notify({ bookIds: records.bookIds });
+    // Safe even if the caller rolls the unit back: the push batch only counts books still present when it flushes.
+    this.newBooksPush?.enqueue(libraryId, records.createdBookIds);
     return records;
   }
 
@@ -487,6 +491,7 @@ export class UploadProcessorService {
     if (METADATA_FORMATS.has(format)) {
       await this.runMetadataExtraction(bookId, absolutePath, format, 'upload.extract_metadata', startedAt, volume);
     }
+    this.newBooksPush?.enqueue(libraryId, [bookId]);
 
     if (!this.autoFetchOrchestrator) {
       this.logger.debug(
