@@ -6106,9 +6106,9 @@
         "noMatch": "No highlights match your filters.",
         "resetFilters": "Reset filters",
         "trashEmpty": "Trash is empty",
-        "noAnnotations": "No annotations yet. Highlights you create on the web or your e-reader appear here.",
+        "noAnnotations": "No highlights yet",
         "noMatchHint": "Try a shorter phrase, or clear the colour and book filters.",
-        "noAnnotationsBody": "Everything you mark, in any book and on any device, collects here.",
+        "noAnnotationsBody": "Highlights and notes you make while reading, here or on an e-reader, collect on this page.",
         "readHere": "Read here",
         "readHereBody": "Select text in the reader and pick a colour.",
         "syncKobo": "Sync a Kobo",
@@ -6117,7 +6117,8 @@
         "syncKoreaderBody": "The plugin uploads annotations with their positions.",
         "goToLibrary": "Go to the library",
         "importFile": "Import a file",
-        "importFileBody": "Bring in highlights from a CSV or JSON file."
+        "importFileBody": "Bring in highlights from a CSV or JSON file.",
+        "continueReading": "Continue reading"
       },
       "toast": {
         "movedToTrash": "Moved to trash",
@@ -17495,7 +17496,10 @@
       "button": "Configure",
       "title": "Configure Charts",
       "description": "Drag to reorder, toggle to show or hide.",
-      "reset": "Reset to defaults"
+      "descriptionTouch": "Use the arrows to reorder, toggle to show or hide.",
+      "reset": "Reset to defaults",
+      "moveUp": "Move {chart} up",
+      "moveDown": "Move {chart} down"
     },
     "summary": {
       "books": "Books",

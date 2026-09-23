@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { X } from '@lucide/vue'
 import type { NotificationItem } from '@bookorbit/types'
 import { useNotificationPresentation, type NotificationTone } from '../composables/useNotificationPresentation'
@@ -10,6 +11,8 @@ const emit = defineEmits<{ read: [id: number]; dismiss: [id: number]; navigate: 
 const ICON_CLASSES: Record<NotificationTone, string> = { error: 'text-destructive', warning: 'text-warning', success: 'text-success' }
 
 const { copy, icon, tone, time, follow } = useNotificationPresentation(() => props.notification)
+// A merged scan summary already rewrites its message with running totals, so a repeat badge would count the same thing twice.
+const messageCarriesCount = computed(() => props.notification.meta?.summary != null && typeof props.notification.meta.summary === 'object')
 
 function handleClick() {
   if (!props.notification.read) emit('read', props.notification.id)
@@ -33,7 +36,7 @@ function handleDismiss() {
         <span class="block text-[13.5px] leading-snug text-foreground" :class="notification.read ? 'font-medium' : 'font-semibold'">
           <span v-if="!notification.read" class="sr-only">{{ $t('notifications.unread') }}</span>
           {{ copy.title }}
-          <NotificationCount :count="notification.count" />
+          <NotificationCount v-if="!messageCarriesCount" :count="notification.count" />
         </span>
         <span v-if="copy.message" class="mt-0.5 block text-[12.5px] leading-normal text-muted-foreground">{{ copy.message }}</span>
       </span>
