@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeft, ChevronRight, ChevronsUpDown } from '@lucide/vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -15,13 +15,23 @@ const props = defineProps<{
   chapterEndFraction: number
   locationTotal: number
   navigationLocked?: boolean
+  /** Lets next on the last section turn past the end, as a page turn past the last page does. */
+  endCardAvailable?: boolean
 }>()
 
 const emit = defineEmits<{
   prevSection: []
   nextSection: []
+  pastEnd: []
   seek: [fraction: number]
 }>()
+
+const onLastSection = computed(() => props.totalSections > 0 && props.sectionIndex >= props.totalSections - 1)
+
+function handleNextClick() {
+  if (onLastSection.value) emit('pastEnd')
+  else emit('nextSection')
+}
 
 const showGoToInput = ref(false)
 const goToValue = ref('')
@@ -176,8 +186,8 @@ watch(
           type="button"
           :aria-label="t('reader.footer.nextSection')"
           class="viewer-btn"
-          :disabled="(totalSections > 0 && sectionIndex >= totalSections - 1) || !!props.navigationLocked"
-          @click="emit('nextSection')"
+          :disabled="(onLastSection && !props.endCardAvailable) || !!props.navigationLocked"
+          @click="handleNextClick"
         >
           <ChevronRight :size="18" />
         </button>

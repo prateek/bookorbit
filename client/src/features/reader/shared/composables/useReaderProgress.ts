@@ -115,6 +115,8 @@ export function useReaderProgress(
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   let saving = false
+  let dirty = false
+  let inFlight: Promise<boolean> | null = null
   let hadSavedPosition = false
   let lastValidPercentage = 0
   // The newest write to the row this reader has read or made, on the server's clock. Anything
@@ -126,8 +128,18 @@ export function useReaderProgress(
   let knownNarrationFragment: string | null = null
   let adoptingNewerPosition = false
 
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') void flush()
+  }
+  function onPageHide() {
+    void flush()
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('pagehide', onPageHide)
   onUnmounted(() => {
-    if (saveTimer) clearTimeout(saveTimer)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+    window.removeEventListener('pagehide', onPageHide)
+    void flush()
   })
 
   function updatePercentage(value: unknown, fallback = lastValidPercentage): number {
@@ -169,9 +181,15 @@ export function useReaderProgress(
     mediaOverlaySectionIndex.value = typeof data.mediaOverlaySectionIndex === 'number' ? data.mediaOverlaySectionIndex : null
   }
 
-  function scheduleSave() {
+  function cancelScheduledSave() {
     if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = null
+  }
+
+  function scheduleSave() {
+    cancelScheduledSave()
     if (!unref(trackingEnabled)) return
+    dirty = true
     saveTimer = setTimeout(() => {
       saveTimer = null
       void save()
@@ -204,7 +222,8 @@ export function useReaderProgress(
     timeTotal.value = detail?.time?.total ?? 0
 
     if (!hasSaveableLocation) {
-      if (saveTimer) clearTimeout(saveTimer)
+      cancelScheduledSave()
+      dirty = false
       return
     }
     // Opening at a position a device saved, or reflowing the page, moves no reader. Saving the
@@ -224,20 +243,43 @@ export function useReaderProgress(
     scheduleSave()
   }
 
-  async function save() {
-    if (!unref(trackingEnabled)) return
+  async function flush() {
+    cancelScheduledSave()
+    if (!dirty && inFlight) await inFlight
+    if (dirty) await save({ keepalive: true })
+  }
+
+  function save(saveOptions: { keepalive?: boolean } = {}): Promise<boolean> {
+    if (!unref(trackingEnabled)) return Promise.resolve(true)
+    const previous = inFlight
+    const run = previous ? previous.then(() => send(saveOptions)) : send(saveOptions)
+    inFlight = run
+    void run.finally(() => {
+      if (inFlight === run) inFlight = null
+    })
+    return run
+  }
+
+  async function send(saveOptions: { keepalive?: boolean }): Promise<boolean> {
+    dirty = false
     saving = true
     try {
       if (pendingSource.value === 'narration') {
         const movedBack = await narrationMovedBack()
         if (movedBack) {
           options.onNarrationMovedBack?.(movedBack)
-          return
+          return false
         }
       }
       const safePercentage = updatePercentage(percentage.value)
       const savedFragment = pendingSource.value === 'narration' ? mediaOverlayFragment.value : null
-      noteOwnWrite(await postProgress(safePercentage), savedFragment)
+      const res = await postProgress(safePercentage, saveOptions.keepalive)
+      if (res.ok) noteOwnWrite(res, savedFragment)
+      else dirty = true
+      return res.ok
+    } catch {
+      dirty = true
+      return false
     } finally {
       saving = false
     }
@@ -276,31 +318,34 @@ export function useReaderProgress(
     knownNarrationFragment = narrationFragment
   }
 
-  function postProgress(safePercentage: number) {
-    return saveReadingProgress({
-      fileId,
-      kind: pendingSource.value,
-      percentage: safePercentage,
-      text: { cfi: cfi.value, page: normalizePageNumber(pageNumber.value) },
-      kobo: {
-        source: koboLocationSource.value,
-        type: koboLocationType.value,
-        value: koboLocationValue.value,
-        contentPercent: normalizeNullablePercentage(koboContentSourceProgressPercent.value),
+  function postProgress(safePercentage: number, keepalive = false) {
+    return saveReadingProgress(
+      {
+        fileId,
+        kind: pendingSource.value,
+        percentage: safePercentage,
+        text: { cfi: cfi.value, page: normalizePageNumber(pageNumber.value) },
+        kobo: {
+          source: koboLocationSource.value,
+          type: koboLocationType.value,
+          value: koboLocationValue.value,
+          contentPercent: normalizeNullablePercentage(koboContentSourceProgressPercent.value),
+        },
+        koreader: koreaderProgress.value,
+        // Left out of a page turn, which says nothing about narration: sent along, the marker this
+        // reader read when it opened went back over a newer one another device had saved since.
+        ...(pendingSource.value === 'narration'
+          ? {
+              narration: {
+                seconds: positionSeconds.value,
+                fragment: mediaOverlayFragment.value,
+                sectionIndex: mediaOverlaySectionIndex.value,
+              },
+            }
+          : {}),
       },
-      koreader: koreaderProgress.value,
-      // Left out of a page turn, which says nothing about narration: sent along, the marker this
-      // reader read when it opened went back over a newer one another device had saved since.
-      ...(pendingSource.value === 'narration'
-        ? {
-            narration: {
-              seconds: positionSeconds.value,
-              fragment: mediaOverlayFragment.value,
-              sectionIndex: mediaOverlaySectionIndex.value,
-            },
-          }
-        : {}),
-    })
+      { keepalive },
+    )
   }
 
   /**
@@ -309,9 +354,9 @@ export function useReaderProgress(
    * while a save is waiting: this reader is about to speak for the position itself.
    */
   async function checkForNewerPosition(): Promise<NewerPosition | null> {
-    if (!unref(trackingEnabled) || saveTimer || saving) return null
+    if (!unref(trackingEnabled) || saveTimer || saving || dirty || inFlight) return null
     const data = await fetchFileProgress(fileId)
-    if (!data || saveTimer || saving) return null
+    if (!data || saveTimer || saving || dirty || inFlight) return null
     const stamp = positionStamp(data)
     if (stamp <= knownServerStamp) return null
     if (normalizeString(data.cfi) === cfi.value && normalizeString(data.mediaOverlayFragment) === mediaOverlayFragment.value) {
@@ -326,6 +371,7 @@ export function useReaderProgress(
   async function adoptNewerPosition(position: NewerPosition, navigate: () => Promise<void>) {
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = null
+    dirty = false
     applyServerProgress(position.data)
     knownServerStamp = Math.max(knownServerStamp, position.stamp)
     knownNarrationFragment = normalizeString(position.data.mediaOverlayFragment)
@@ -493,6 +539,7 @@ export function useReaderProgress(
     onRelocate,
     setMediaOverlayProgress,
     save,
+    flush,
     cycleFooterMode,
     updateHeadsFeet,
   }

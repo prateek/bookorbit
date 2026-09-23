@@ -208,6 +208,17 @@ export const usesNegativePageScroll = (vertical, pageProgressionRtl) => pageProg
 export const getPageScrollOffset = (page, size, vertical, pageProgressionRtl) =>
   size * (usesNegativePageScroll(vertical, pageProgressionRtl) ? -page : page)
 
+// Scrolled-flow counterpart of a paginated page: `fraction` is where the screen starts and `size` the
+// visible span, so progress is measured to the bottom of the screen. `start / viewSize` alone tops out
+// one screen short of the end, and a chapter read to its last line never counts as finished.
+export const getScrolledProgress = (start, size, viewSize) => {
+  if (!(viewSize > 0)) return { fraction: 0, size: 0 }
+  const fraction = Math.min(1, Math.max(0, start / viewSize))
+  // Within the same 2px slack #scrollNext uses, the bottom has been reached.
+  const visible = viewSize - (start + size) <= 2 ? viewSize - start : size
+  return { fraction, size: Math.max(0, Math.min(visible, viewSize - start)) / viewSize }
+}
+
 export const normalizeStylesheetForReader = (data, width = innerWidth, height = innerHeight) =>
   data
     // unprefix as most of the props are (only) supported unprefixed
@@ -973,7 +984,7 @@ export class Paginator extends HTMLElement {
 
     const index = this.#index
     const detail = { reason, range, index }
-    if (this.scrolled) detail.fraction = this.start / this.viewSize
+    if (this.scrolled) Object.assign(detail, getScrolledProgress(this.start, this.size, this.viewSize))
     else if (this.pages > 0) {
       const { page, pages } = this
       this.#header.style.visibility = page > 1 ? 'visible' : 'hidden'
@@ -1049,9 +1060,10 @@ export class Paginator extends HTMLElement {
     if (!this.#view) return true
     if (this.scrolled) {
       if (this.start > 0) return this.#scrollTo(Math.max(0, this.start - (distance ?? this.size)), null, true)
+      if (this.#adjacentIndex(-1) == null) return this.#dispatchPast('past-start')
       return true
     }
-    if (this.atStart) return
+    if (this.atStart) return this.#dispatchPast('past-start')
     const page = this.page - 1
     return this.#scrollToPage(page, 'page', true).then(() => page <= 0)
   }
@@ -1059,12 +1071,16 @@ export class Paginator extends HTMLElement {
     if (!this.#view) return true
     if (this.scrolled) {
       if (this.viewSize - this.end > 2) return this.#scrollTo(Math.min(this.viewSize, distance ? this.start + distance : this.end), null, true)
+      if (this.#adjacentIndex(1) == null) return this.#dispatchPast('past-end')
       return true
     }
-    if (this.atEnd) return
+    if (this.atEnd) return this.#dispatchPast('past-end')
     const page = this.page + 1
     const pages = this.pages
     return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
+  }
+  #dispatchPast(type) {
+    this.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true }))
   }
   get atStart() {
     return this.#adjacentIndex(-1) == null && this.page <= 1
