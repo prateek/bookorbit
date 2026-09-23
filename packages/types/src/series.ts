@@ -126,6 +126,8 @@ export type SeriesSummary = {
   /** Years of the first and last dated issue. */
   firstYear?: number | null;
   lastYear?: number | null;
+  /** False once the user unfollows the series; unfollowed series stay off shelves and new-chapter pushes. */
+  following: boolean;
 };
 
 /** An issue named on a magazine's row or page: enough to draw its cover and say how far it was read. */
@@ -326,6 +328,8 @@ export type SeriesDetail = {
   readingIssue?: SeriesIssue | null;
   /** Null once every book is read. */
   next: SeriesContinueTarget | null;
+  /** See {@link SeriesSummary.following}. */
+  following: boolean;
 };
 
 export type SeriesBooksPage = BooksPage & {
@@ -355,4 +359,10 @@ export type SeriesNextBookResponse = {
 export type SeriesMarkReadResponse = {
   /** Books that were not read before and now are. */
   updated: number;
+};
+
+/** The user's follow state for one series after a follow or unfollow. */
+export type SeriesFollowResponse = {
+  seriesId: number;
+  following: boolean;
 };

@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import {
   Barcode,
+  Bell,
   BookMarked,
   BookOpenText,
   Building,
@@ -96,6 +97,7 @@ export const FILTER_FIELD_KINDS: Record<StaticRuleField, FilterKind> = {
   startedAt: 'date',
   finishedAt: 'date',
   seriesStatus: 'choice',
+  seriesFollowing: 'choice',
   library: 'list',
   collection: 'list',
   format: 'list',
@@ -144,6 +146,7 @@ export const FILTER_FIELD_ICONS: Record<StaticRuleField, Component> = {
   startedAt: CalendarClock,
   finishedAt: CalendarCheck,
   seriesStatus: BookMarked,
+  seriesFollowing: Bell,
   library: LibraryBig,
   collection: Layers,
   format: FileType,
@@ -182,7 +185,7 @@ export const FILTER_FIELD_GROUPS: { key: Exclude<FilterGroupKey, 'custom'>; fiel
       'isbn',
     ],
   },
-  { key: 'reading', fields: ['readStatus', 'readProgress', 'rating', 'startedAt', 'finishedAt', 'seriesStatus'] },
+  { key: 'reading', fields: ['readStatus', 'readProgress', 'rating', 'startedAt', 'finishedAt', 'seriesFollowing', 'seriesStatus'] },
   { key: 'cawpile', fields: [...CAWPILE_RULE_FIELDS] },
   {
     key: 'library',

@@ -89,6 +89,7 @@ function magazine(id: number, overrides: Partial<SeriesSummary> = {}): SeriesSum
     latestIssue: null,
     firstYear: 1926,
     lastYear: 1930,
+    following: true,
     ...overrides,
   }
 }
