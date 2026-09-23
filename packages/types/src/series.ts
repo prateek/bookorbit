@@ -1,14 +1,5 @@
 import type { BooksPage } from "./book";
-import type {
-  BookIssue,
-  IssueDate,
-  IssueNameAnswer,
-  IssueNameFields,
-  IssueNameShape,
-  IssueNameTwoWay,
-  IssueNaming,
-  SeriesKind,
-} from "./periodical";
+import type { BookIssue, IssueDate, IssueNameAnswer, IssueNameFields, IssueNameShape, IssueNameTwoWay, IssueNaming, SeriesKind } from "./periodical";
 import type { SeriesIndex } from "./series-index";
 import type { SeriesUnit, SeriesUnitCounts } from "./series-unit";
 
@@ -286,6 +277,10 @@ export type SeriesContinueTarget = {
   bookId: number;
   title: string | null;
   seriesIndex: SeriesIndex | null;
+  /** What `seriesIndex` numbers; absent when the book has no unit in this series. */
+  seriesUnit?: SeriesUnit;
+  /** The run an issue or chapter is numbered in, when its numbers restart. */
+  seriesVolumeIndex?: SeriesIndex;
   status: "reading" | "unread";
   fileId: number | null;
   format: string | null;

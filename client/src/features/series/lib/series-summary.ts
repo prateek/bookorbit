@@ -1,5 +1,5 @@
 import type { SeriesSummary, SeriesUnitCounts, SeriesVolumeSlot } from '@bookorbit/types'
-import { chapterUnitCount, seriesLadderIsChapters } from './series-unit-label'
+import { chapterUnitCount, seriesLadderIsChapters, seriesPositionWithTitle, type Translate } from './series-unit-label'
 
 /**
  * What a row actually shows, derived once so the grid card and the list row can never
@@ -113,6 +113,28 @@ export function partialPercent(read: number, total: number): number {
  */
 export function chapterGapTotal(series: Pick<SeriesSummary, 'chapterGapCount' | 'chapterGapPositionCount'>): number {
   return series.chapterGapPositionCount ?? series.chapterGapCount ?? 0
+}
+
+/** Books the user has not marked read. Counts books rather than volumes, like the server does. */
+export function seriesUnreadCount(series: SeriesSummary): number {
+  return Math.max(0, series.bookCount - series.readCount)
+}
+
+/**
+ * Message key for the word in front of the up-next volume. "Reading" only when that volume is
+ * itself in progress: a stale in-progress mark on an earlier volume does not make the next one so.
+ */
+export function seriesNextKickerKey(facts: SeriesRowFacts, nextStatus?: SeriesSummary['nextStatus']): string {
+  if (facts.isComplete) return 'series.index.finished'
+  if (nextStatus === 'reading') return 'series.index.reading'
+  if (nextStatus == null && facts.readingVolumes > 0) return 'series.index.reading'
+  return facts.readTotal > 0 || facts.readingVolumes > 0 ? 'series.index.next' : 'series.index.start'
+}
+
+/** "#12 · Title" for the up-next volume, or null when there is nothing left to open. */
+export function seriesNextValue(t: Translate, series: SeriesSummary, facts: SeriesRowFacts): string | null {
+  if (facts.isComplete || !series.nextTitle) return null
+  return seriesPositionWithTitle(t, series.nextIndex, series.nextUnit, series.nextTitle, series.nextVolumeIndex)
 }
 
 /** Volumes that have a cover to show, in series order. Missing rungs hold no book. */

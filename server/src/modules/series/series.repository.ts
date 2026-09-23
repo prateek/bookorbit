@@ -525,13 +525,15 @@ export class SeriesRepository {
    * Books of one series the user has not marked read, limited to those numbered at or below
    * `upToIndex` in this series when it is given. The index is compared on this series'
    * membership only, so a book that also sits early in another series is not caught, and
-   * unnumbered books are included only when the whole series is being marked.
+   * unnumbered books are included only when the whole series is being marked. `unitClass` keeps
+   * "up to Ch. 12" from also marking Vol. 1 to 12 of a series that holds both.
    */
   async findUnreadBookIds(params: {
     seriesId: number;
     userId: number;
     libraryIds: number[];
     upToIndex?: string;
+    unitClass?: SeriesUnitClass;
     contentFilters?: ContentFilterRules;
   }): Promise<number[]> {
     const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
@@ -544,6 +546,7 @@ export class SeriesRepository {
     if (params.upToIndex !== undefined) {
       conditions.push(compareSeriesIndexSql(bookSeriesMemberships.seriesIndex, '<=', params.upToIndex));
     }
+    if (params.unitClass) conditions.push(seriesUnitClassFilter(bookSeriesMemberships.seriesUnit, params.unitClass));
 
     const rows = await this.db
       .selectDistinct({ id: books.id })
@@ -733,8 +736,7 @@ export class SeriesRepository {
 
     // Mirrors the ascending series order, where unindexed books sort after every indexed one:
     // an indexed book can be followed by an unindexed one, an unindexed one only by another.
-    const tieAfter =
-      current.kind === 'periodical' ? gt(books.id, params.bookId) : followsByPublishedDateThenId(current.publishedDate, params.bookId);
+    const tieAfter = current.kind === 'periodical' ? gt(books.id, params.bookId) : followsByPublishedDateThenId(current.publishedDate, params.bookId);
     const laterInRun =
       current.seriesIndex === null
         ? and(isNull(bookSeriesMemberships.seriesIndex), tieAfter)!
@@ -764,9 +766,7 @@ export class SeriesRepository {
     // A volume leads to the next volume and a chapter to the next chapter, never across (v1 to c1).
     const sameClass = seriesUnitClassFilter(bookSeriesMemberships.seriesUnit, seriesUnitClass(current.unit));
     // Unplaced books close the series, so every line ends in them and they lead only to each other.
-    const follows = isUnplacedInSeries(current)
-      ? and(unplacedInSeries, tieAfter)!
-      : or(unplacedInSeries, and(sameClass, afterCurrent))!;
+    const follows = isUnplacedInSeries(current) ? and(unplacedInSeries, tieAfter)! : or(unplacedInSeries, and(sameClass, afterCurrent))!;
     const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
 
     const [row] = await this.db
@@ -859,11 +859,7 @@ export class SeriesRepository {
           isNotNull(bookMetadata.coverSource),
         ),
       )
-      .orderBy(
-        bookSeriesMemberships.seriesId,
-        ...seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC'),
-        asc(books.addedAt),
-      );
+      .orderBy(bookSeriesMemberships.seriesId, ...seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC'), asc(books.addedAt));
 
     const result = new Map<number, number[]>();
     for (const row of rows) {

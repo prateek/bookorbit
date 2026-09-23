@@ -1,7 +1,18 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { SeriesSummary, SeriesVolumeSlot } from '@bookorbit/types'
-import { parseAddedAt, seriesAuthorLine, seriesCoverSlots, seriesExtraAuthorCount, seriesRowFacts } from './series-summary'
+import {
+  parseAddedAt,
+  seriesAuthorLine,
+  seriesCoverSlots,
+  seriesExtraAuthorCount,
+  seriesNextKickerKey,
+  seriesNextValue,
+  seriesRowFacts,
+  seriesUnreadCount,
+} from './series-summary'
+
+const t = (key: string) => key
 
 function slot(overrides: Partial<SeriesVolumeSlot> = {}): SeriesVolumeSlot {
   return { index: 1, bookId: 1, title: 'One', status: 'unread', ...overrides }
@@ -101,6 +112,73 @@ describe('seriesRowFacts', () => {
 
     expect(facts).toMatchObject({ ownedVolumes: 0, readVolumes: 0, chapters: 3, readChapters: 1, ownedTotal: 3, readTotal: 1, volumeGapCount: 0 })
     expect(facts.hasGaps).toBe(true)
+  })
+})
+
+describe('up next', () => {
+  it('names the next volume by number and title until the series is finished', () => {
+    const inProgress = summary({
+      bookCount: 89,
+      readCount: 40,
+      ownedVolumeCount: 89,
+      readVolumeCount: 40,
+      nextBookId: 41,
+      nextIndex: '41',
+      nextTitle: 'Forty-one',
+      volumesTruncated: true,
+    })
+    expect(seriesNextValue(t, inProgress, seriesRowFacts(inProgress))).toBe('#41 · Forty-one')
+    expect(seriesNextKickerKey(seriesRowFacts(inProgress))).toBe('series.index.next')
+
+    const done = summary({ bookCount: 2, readCount: 2, ownedVolumeCount: 2, readVolumeCount: 2, nextTitle: 'Stale' })
+    expect(seriesNextValue(t, done, seriesRowFacts(done))).toBeNull()
+  })
+
+  it('says "reading" only when the next volume itself is in progress', () => {
+    const staleReading = seriesRowFacts(
+      summary({
+        bookCount: 600,
+        readCount: 500,
+        ownedVolumeCount: 600,
+        readVolumeCount: 500,
+        readingCount: 1,
+        readingVolumeCount: 1,
+        volumesTruncated: true,
+      }),
+    )
+    expect(seriesNextKickerKey(staleReading, 'unread')).toBe('series.index.next')
+    expect(seriesNextKickerKey(staleReading, 'reading')).toBe('series.index.reading')
+
+    const onlyReading = seriesRowFacts(
+      summary({
+        bookCount: 10,
+        readCount: 0,
+        ownedVolumeCount: 10,
+        readVolumeCount: 0,
+        readingCount: 1,
+        readingVolumeCount: 1,
+        volumesTruncated: true,
+      }),
+    )
+    expect(seriesNextKickerKey(onlyReading, 'unread')).toBe('series.index.next')
+
+    const fresh = seriesRowFacts(
+      summary({
+        bookCount: 10,
+        readCount: 0,
+        ownedVolumeCount: 10,
+        readVolumeCount: 0,
+        readingCount: 0,
+        readingVolumeCount: 0,
+        volumesTruncated: true,
+      }),
+    )
+    expect(seriesNextKickerKey(fresh, 'unread')).toBe('series.index.start')
+  })
+
+  it('counts unread books from the true totals, not the capped ladder', () => {
+    expect(seriesUnreadCount(summary({ bookCount: 1700, readCount: 500, ownedVolumeCount: 1700, readVolumeCount: 500 }))).toBe(1200)
+    expect(seriesUnreadCount(summary({ bookCount: 3, readCount: 3, ownedVolumeCount: 3, readVolumeCount: 3 }))).toBe(0)
   })
 })
 

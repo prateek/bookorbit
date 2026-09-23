@@ -6,7 +6,9 @@ import type {
   IssueYear,
   SeriesBookSort,
   SeriesBooksPage,
+  SeriesIndex,
   SeriesKind,
+  SeriesMarkReadResponse,
   SeriesPage,
   SeriesUnitClass,
   SeriesYears,
@@ -40,6 +42,9 @@ type ListSeriesBooksParams = {
   unit?: SeriesUnitClass | null
   /** The issues of one year of a magazine, or `none` for those without a date. */
   year?: IssueYear | null
+  readState?: 'unread' | null
+  /** Opens the listing on the page holding this book; series order only. */
+  anchorBookId?: number | null
 }
 
 function toQuery(params: Record<string, unknown>): string {
@@ -83,5 +88,32 @@ export async function updateIssueDates(seriesId: number, body: UpdateIssueDatesR
     body: JSON.stringify(body),
   })
   if (!res.ok) throw await apiError(res, 'magazines.dates.failure.save')
+  return res.json()
+}
+
+type MarkSeriesReadParams = {
+  /** Marks every book numbered at or below this index; omitted marks the whole series. */
+  upToIndex?: SeriesIndex | null
+  /** Keeps an index to its own kind, so "up to Ch. 12" leaves Vol. 1-12 alone. */
+  unit?: SeriesUnitClass | null
+  libraryId?: number | null
+}
+
+/**
+ * Marks a series, or its books up to a number, as read in one request. The server resolves the
+ * books by this series' own numbering, so a serial of thousands of chapters is one call.
+ */
+export async function markSeriesRead(seriesId: number, params: MarkSeriesReadParams = {}): Promise<SeriesMarkReadResponse> {
+  const body: { upToIndex?: SeriesIndex; unit?: SeriesUnitClass; libraryId?: number } = {}
+  if (params.upToIndex != null) body.upToIndex = params.upToIndex
+  if (params.unit != null) body.unit = params.unit
+  if (params.libraryId != null) body.libraryId = params.libraryId
+
+  const res = await api(`/api/v1/series/${seriesId}/mark-read`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`Failed to mark series read: ${res.status}`)
   return res.json()
 }

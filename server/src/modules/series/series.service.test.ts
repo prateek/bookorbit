@@ -94,7 +94,14 @@ describe('SeriesService', () => {
     magazineService.findPageIssues.mockResolvedValue({ latestIssue: null, readingIssue: null });
     coverStore.enrichCardFaces.mockResolvedValue(undefined);
     coverStore.versionsFor.mockResolvedValue(new Map());
-    service = new SeriesService(seriesRepo as any, bookReadService as any, libraryService as any, coverStore as any, magazineService as any, bookService as any);
+    service = new SeriesService(
+      seriesRepo as any,
+      bookReadService as any,
+      libraryService as any,
+      coverStore as any,
+      magazineService as any,
+      bookService as any,
+    );
     libraryService.findAccessibleLibraryIds.mockResolvedValue([1, 2]);
   });
 
@@ -1178,13 +1185,14 @@ describe('SeriesService', () => {
     it('marks the unread books up to an index in this series as read', async () => {
       seriesRepo.findUnreadBookIds.mockResolvedValue([11, 12, 13]);
 
-      await expect(service.markRead(reqUser(), 42, { upToIndex: '12.5' })).resolves.toEqual({ updated: 3 });
+      await expect(service.markRead(reqUser(), 42, { upToIndex: '12.5', unit: 'chapter' })).resolves.toEqual({ updated: 3 });
 
       expect(seriesRepo.findUnreadBookIds).toHaveBeenCalledWith({
         seriesId: 42,
         userId: 7,
         libraryIds: [1, 2],
         upToIndex: '12.5',
+        unitClass: 'chapter',
         contentFilters: undefined,
       });
       expect(bookService.bulkSetStatus).toHaveBeenCalledWith([11, 12, 13], { status: 'read' }, expect.objectContaining({ id: 7 }));

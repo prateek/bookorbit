@@ -1,6 +1,6 @@
 import type { BookSeriesMembership, SeriesGapPosition, SeriesIndex, SeriesUnit, SeriesUnitCounts } from '@bookorbit/types'
 
-type Translate = (key: string, values?: Record<string, unknown>) => string
+export type Translate = (key: string, values?: Record<string, unknown>) => string
 
 /** The label chapters and issues share: a series is named after whichever kind it holds more of. */
 export type ChapterGroupUnit = Extract<SeriesUnit, 'chapter' | 'issue'>

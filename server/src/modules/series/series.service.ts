@@ -474,7 +474,7 @@ export class SeriesService {
     const startedAt = Date.now();
     const upToIndex = dto.upToIndex ?? 'all';
     this.logger.log(
-      `[${event}] [start] seriesId=${seriesId} userId=${user.id} upToIndex=${upToIndex} libraryId=${dto.libraryId ?? 'all'} - mark series read started`,
+      `[${event}] [start] seriesId=${seriesId} userId=${user.id} upToIndex=${upToIndex} unit=${dto.unit ?? 'all'} libraryId=${dto.libraryId ?? 'all'} - mark series read started`,
     );
     try {
       const libraryIds = await this.resolveLibraryIds(user, dto.libraryId);
@@ -485,6 +485,7 @@ export class SeriesService {
         userId: user.id,
         libraryIds,
         upToIndex: dto.upToIndex,
+        unitClass: dto.unit,
         contentFilters: user.isSuperuser ? undefined : user.contentFilters,
       });
       if (bookIds.length > 0) await this.bookService.bulkSetStatus(bookIds, { status: 'read' }, user);
@@ -555,10 +556,13 @@ function toNextStatus(status: string | null): 'reading' | 'unread' {
 
 function toContinueTarget(row: SeriesContinueRow | null): SeriesContinueTarget | null {
   if (!row) return null;
+  const volumeIndex = seriesRunOf(row.unit, row.volumeIndex);
   return {
     bookId: row.bookId,
     title: row.title,
     seriesIndex: row.seriesIndex,
+    ...(row.unit ? { seriesUnit: row.unit } : {}),
+    ...(volumeIndex ? { seriesVolumeIndex: volumeIndex } : {}),
     status: toNextStatus(row.status),
     fileId: row.fileId,
     format: row.format,

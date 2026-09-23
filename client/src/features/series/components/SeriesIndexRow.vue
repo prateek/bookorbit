@@ -10,10 +10,20 @@ import BookCoverArtwork from '@/features/book/components/BookCoverArtwork.vue'
 import ActivateLink from '@/components/ActivateLink.vue'
 import SeriesVolumeTrack from './SeriesVolumeTrack.vue'
 import SeriesLibraryChip from './SeriesLibraryChip.vue'
-import { chapterGapTotal, parseAddedAt, seriesAuthorLine, seriesExtraAuthorCount, seriesRowFacts, seriesCoverSlots } from '../lib/series-summary'
+import {
+  chapterGapTotal,
+  parseAddedAt,
+  seriesAuthorLine,
+  seriesExtraAuthorCount,
+  seriesNextKickerKey,
+  seriesNextValue,
+  seriesRowFacts,
+  seriesCoverSlots,
+  seriesUnreadCount,
+} from '../lib/series-summary'
 import { issueCountLatestText, issueCountText, latestIssueText, magazineLabel } from '../lib/magazine-summary'
 import { seriesLocation } from '../lib/series-location'
-import { chapterGapTokens, chapterGroupUnit, gapListPreview, seriesPositionWithTitle, volumeNumberToken } from '../lib/series-unit-label'
+import { chapterGapTokens, chapterGroupUnit, gapListPreview, volumeNumberToken } from '../lib/series-unit-label'
 
 const props = defineProps<{ series: SeriesSummary }>()
 
@@ -98,20 +108,22 @@ const latestStatus = computed(() => {
 
 const nextKicker = computed(() => {
   if (isMagazine.value) return latestStatus.value
-  if (facts.value.isComplete) return t('series.index.finished')
-  if (facts.value.readingVolumes > 0) return t('series.index.reading')
-  return facts.value.readTotal > 0 ? t('series.index.next') : t('series.index.start')
+  return t(seriesNextKickerKey(facts.value, props.series.nextStatus))
 })
 
 const nextValue = computed(() => {
   if (isMagazine.value) return latestName.value
-  if (facts.value.isComplete || !props.series.nextTitle) return null
-  return seriesPositionWithTitle(t, props.series.nextIndex, props.series.nextUnit, props.series.nextTitle, props.series.nextVolumeIndex)
+  return seriesNextValue(t, props.series, facts.value)
 })
+const addedDate = computed(() => parseAddedAt(props.series.lastAddedAt))
+const addedLabel = computed(() => (addedDate.value ? formatRelativeFromNow(addedDate.value) : '-'))
 
-const addedLabel = computed(() => {
-  const date = parseAddedAt(props.series.lastAddedAt)
-  return date ? formatRelativeFromNow(date) : '-'
+const unreadCount = computed(() => seriesUnreadCount(props.series))
+const mobileMeta = computed(() => {
+  const parts: string[] = []
+  if (addedDate.value) parts.push(t('series.index.updated', { when: formatRelativeFromNow(addedDate.value) }))
+  if (unreadCount.value > 0 && !facts.value.isComplete) parts.push(t('series.track.unreadCount', { count: unreadCount.value }))
+  return parts.join(' · ')
 })
 
 function slotCoverSrc(bookId: number | null): string | null {
@@ -226,6 +238,13 @@ function handleOpen() {
     >
       {{ addedLabel }}
     </div>
+
+    <div class="cell-mobile min-w-0" data-testid="series-row-mobile">
+      <div v-if="nextValue" class="truncate text-[12.5px] text-foreground">
+        {{ nextKicker ? t('series.index.nextLine', { kicker: nextKicker, name: nextValue }) : nextValue }}
+      </div>
+      <div v-if="mobileMeta" class="truncate text-[11.5px] tabular-nums text-muted-foreground">{{ mobileMeta }}</div>
+    </div>
   </ActivateLink>
 </template>
 
@@ -240,6 +259,10 @@ function handleOpen() {
   grid-template-columns:
     [cv] 88px [nm] minmax(150px, 1.45fr) [tk] minmax(150px, 2fr)
     [pg] 62px [nx] minmax(110px, 1.05fr) [ad] 82px;
+}
+
+.cell-mobile {
+  display: none;
 }
 
 .series-index-row:hover .row-go,
@@ -287,7 +310,8 @@ function handleOpen() {
     grid-template-columns: [cv] auto [nm] minmax(0, 1fr) [pg] auto;
     grid-template-areas:
       'cv nm pg'
-      'cv tk tk';
+      'cv tk tk'
+      'cv mb mb';
     height: auto;
     min-height: var(--index-row-height);
     padding: 10px 12px;
@@ -309,6 +333,13 @@ function handleOpen() {
   .cell-track {
     grid-area: tk;
     align-self: start;
+  }
+  .cell-mobile {
+    display: block;
+    grid-area: mb;
+  }
+  .cell-mobile:empty {
+    display: none;
   }
 }
 
