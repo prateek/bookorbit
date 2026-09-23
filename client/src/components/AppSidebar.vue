@@ -63,7 +63,7 @@ const { layout, isHidden, arrangeRows, visibleRows, arrangeGroups, groupStyle } 
 const { isCustomizing, stopCustomizing } = useSidebarCustomizeMode()
 
 const isRail = computed(() => state.value === 'collapsed' && !isMobile.value)
-const isSettingsRoute = computed(() => typeof route.name === 'string' && route.name.startsWith('settings-'))
+const isSettingsRoute = computed(() => !isMobile.value && typeof route.name === 'string' && route.name.startsWith('settings-'))
 
 type SidebarBlock = { kind: 'nav'; id: string; zone: SidebarNavZone } | { kind: 'list'; id: string; section: SidebarSection }
 
