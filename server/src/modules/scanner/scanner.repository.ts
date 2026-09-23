@@ -1060,6 +1060,14 @@ export class ScannerRepository {
       .where(inArray(books.id, bookIds));
   }
 
+  async findScanHighlightRows(bookIds: number[]) {
+    if (bookIds.length === 0) return [];
+    return this.db
+      .select({ title: bookMetadata.title, seriesName: bookMetadata.seriesName })
+      .from(bookMetadata)
+      .where(inArray(bookMetadata.bookId, bookIds));
+  }
+
   async findBookCardData(bookIds: number[]) {
     if (bookIds.length === 0) return { rows: [], authorRows: [], fileRows: [], genreRows: [] };
 

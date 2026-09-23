@@ -25,10 +25,22 @@ function makeUser(overrides: Partial<RequestUser> = {}): RequestUser {
   };
 }
 
+function standaloneGroups(bookIds: number[]) {
+  return bookIds.map((bookId) => ({
+    bookId,
+    seriesId: null,
+    magazineName: null,
+    bookIds: [bookId],
+    bookCount: 1,
+    lastBookId: bookId,
+    latestAddedAt: new Date('2026-01-01T00:00:00.000Z'),
+  }));
+}
+
 function makeService() {
   const dashboardRepo = {
     findRecentlyAddedBookIds: vi.fn(),
-    findRecentArrivals: vi.fn(),
+    findRecentlyAddedGroups: vi.fn(),
     findContinueReadingBookIds: vi.fn(),
     findContinueListeningBookIds: vi.fn(),
     findWantToReadBookIds: vi.fn(),
@@ -146,12 +158,12 @@ describe('DashboardService', () => {
     const { service, dashboardRepo, bookReadService, libraryService } = makeService();
     const user = makeUser({ id: 5, settings: { dashboardConfig: { libraryIds: [200, 999] } } });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([100, 200]);
-    dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([9]);
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue(standaloneGroups([9]));
     bookReadService.findCardsByBookIds.mockResolvedValue(makeFindCardsResult([9]));
 
     await service.getScroller(ScrollerType.RECENTLY_ADDED, user, 20);
 
-    expect(dashboardRepo.findRecentlyAddedBookIds).toHaveBeenCalledWith([200], 20, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([200], 20, EMPTY_CONTENT_FILTER_RULES, false);
   });
 
   it('returns empty list when user has no accessible libraries', async () => {
@@ -161,7 +173,7 @@ describe('DashboardService', () => {
     const result = await service.getScroller(ScrollerType.RECENTLY_ADDED, makeUser(), 20);
 
     expect(result).toEqual({ books: [], total: 0 });
-    expect(dashboardRepo.findRecentlyAddedBookIds).not.toHaveBeenCalled();
+    expect(dashboardRepo.findRecentlyAddedGroups).not.toHaveBeenCalled();
     expect(dashboardRepo.countBooksAddedThisMonth).not.toHaveBeenCalled();
     expect(bookReadService.findCardsByBookIds).not.toHaveBeenCalled();
   });
@@ -170,7 +182,7 @@ describe('DashboardService', () => {
     const { service, dashboardRepo, bookReadService, libraryService } = makeService();
     const user = makeUser({ id: 5 });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([100, 200]);
-    dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([9, 3]);
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue(standaloneGroups([9, 3]));
     bookReadService.findCardsByBookIds.mockResolvedValue({
       ...makeFindCardsResult([3, 9]),
       statusRows: [
@@ -187,7 +199,7 @@ describe('DashboardService', () => {
 
     const result = await service.getScroller(ScrollerType.RECENTLY_ADDED, user, 0);
 
-    expect(dashboardRepo.findRecentlyAddedBookIds).toHaveBeenCalledWith([100, 200], 1, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([100, 200], 1, EMPTY_CONTENT_FILTER_RULES, false);
     expect(bookReadService.findCardsByBookIds).toHaveBeenCalledWith([9, 3], 5);
     expect(dashboardRepo.countBooksAddedThisMonth).toHaveBeenCalledWith([100, 200], EMPTY_CONTENT_FILTER_RULES);
     expect(result.books.map((card) => card.id)).toEqual([9, 3]);
@@ -197,7 +209,7 @@ describe('DashboardService', () => {
   it('says which issue of its magazine a book on a shelf is, and leaves the card of a series book as it was', async () => {
     const { service, dashboardRepo, bookReadService, libraryService } = makeService();
     libraryService.findAccessibleLibraryIds.mockResolvedValue([100]);
-    dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([1, 2, 3]);
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue([1, 2, 3].map((bookId) => ({ bookId, bookIds: [bookId], bookCount: 1 })));
     const cards = makeFindCardsResult([1, 2, 3]);
     const membership = { seriesIndex: '4', displayOrder: 0, publishedDate: '1928-07-01', publishedYear: 1928, publishedDatePrecision: 'month' };
     const found = {
@@ -327,7 +339,7 @@ describe('DashboardService', () => {
     const { service, dashboardRepo, bookReadService, libraryService } = makeService();
     const user = makeUser({ id: 8 });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([10]);
-    dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([9, 3]);
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue(standaloneGroups([9, 3]));
     dashboardRepo.findWantToReadBookIds.mockResolvedValue([3, 7]);
     bookReadService.findCardsByBookIds.mockResolvedValue(makeFindCardsResult([3, 7, 9]));
 
@@ -354,16 +366,16 @@ describe('DashboardService', () => {
     const user = makeUser({ id: 8 });
     const addedAt = new Date('2026-12-14T10:00:00Z');
     libraryService.findAccessibleLibraryIds.mockResolvedValue([10]);
-    dashboardRepo.findRecentArrivals.mockResolvedValue([
-      { id: 9, addedAt, seriesId: 4, seriesName: 'Wired' },
-      { id: 7, addedAt, seriesId: 4, seriesName: 'Wired' },
-      { id: 3, addedAt, seriesId: null, seriesName: null },
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue([
+      { bookId: 9, seriesId: 4, magazineName: 'Wired', bookIds: [9], bookCount: 2, lastBookId: 9, latestAddedAt: addedAt },
+      ...standaloneGroups([3]),
     ]);
     bookReadService.findCardsByBookIds.mockResolvedValue(makeFindCardsResult([3, 9]));
 
     const { items } = await service.getScrollers({ items: [{ id: 'recent', type: 'recently-added', limit: 20, stackIssues: true }] }, user);
 
-    expect(dashboardRepo.findRecentArrivals).toHaveBeenCalledWith([10], 1_000, EMPTY_CONTENT_FILTER_RULES);
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([10], 20, EMPTY_CONTENT_FILTER_RULES, true);
+    expect(items[0]?.books[0]?.collapsedSeries).toBeFalsy();
     expect(dashboardRepo.findRecentlyAddedBookIds).not.toHaveBeenCalled();
     expect(items[0]?.books.map((book) => book.id)).toEqual([9, 3]);
     expect(items[0]?.stacks).toEqual([{ bookId: 9, seriesId: 4, name: 'Wired', count: 2 }]);
@@ -373,7 +385,7 @@ describe('DashboardService', () => {
     const { service, dashboardRepo, bookReadService, libraryService, smartScopeService } = makeService();
     const user = makeUser({ id: 8, settings: { dashboardConfig: { libraryIds: [11] } } });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([10, 11]);
-    dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([]);
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue(standaloneGroups([]));
     smartScopeService.executeSmartScopeBookIds.mockResolvedValue([]);
 
     await service.getScrollers(
@@ -387,7 +399,7 @@ describe('DashboardService', () => {
     );
 
     expect(libraryService.findAccessibleLibraryIds).toHaveBeenCalledOnce();
-    expect(dashboardRepo.findRecentlyAddedBookIds).toHaveBeenCalledWith([11], 20, EMPTY_CONTENT_FILTER_RULES, {});
+    expect(dashboardRepo.findRecentlyAddedGroups).toHaveBeenCalledWith([11], 20, EMPTY_CONTENT_FILTER_RULES, false);
     expect(smartScopeService.executeSmartScopeBookIds).toHaveBeenCalledWith(7, user, 20, [11]);
     expect(bookReadService.findCardsByBookIds).not.toHaveBeenCalled();
   });
@@ -396,7 +408,7 @@ describe('DashboardService', () => {
     const { service, dashboardRepo, bookReadService, libraryService, smartScopeService } = makeService();
     const user = makeUser({ id: 8 });
     libraryService.findAccessibleLibraryIds.mockResolvedValue([10]);
-    dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([9]);
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue(standaloneGroups([9]));
     smartScopeService.executeSmartScopeBookIds.mockRejectedValue(new Error('scope unavailable'));
     bookReadService.findCardsByBookIds.mockResolvedValue(makeFindCardsResult([9]));
 
@@ -413,6 +425,59 @@ describe('DashboardService', () => {
     expect(result.items[0]).toMatchObject({ id: 'recent', failed: false });
     expect(result.items[0]?.books.map((book) => book.id)).toEqual([9]);
     expect(result.items[1]).toEqual({ id: 'scope', books: [], failed: true });
+  });
+
+  it('folds a whole series drop into one recently added card, counting past the scanned entries', async () => {
+    const { service, dashboardRepo, bookReadService, libraryService } = makeService();
+    const user = makeUser({ id: 8 });
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([10]);
+    dashboardRepo.findRecentlyAddedGroups.mockResolvedValue([
+      {
+        bookId: 21,
+        seriesId: 4,
+        magazineName: null,
+        bookIds: [421, 422, 423],
+        bookCount: 600,
+        lastBookId: 620,
+        latestAddedAt: new Date('2026-02-01T00:00:00.000Z'),
+      },
+      {
+        bookId: 9,
+        seriesId: null,
+        magazineName: null,
+        bookIds: [9],
+        bookCount: 1,
+        lastBookId: 9,
+        latestAddedAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    ]);
+    dashboardRepo.findWantToReadBookIds.mockResolvedValue([21]);
+    bookReadService.findCardsByBookIds.mockResolvedValue(makeFindCardsResult([9, 21]));
+
+    const result = await service.getScrollers(
+      {
+        items: [
+          { id: 'recent', type: 'recently-added', limit: 20 },
+          { id: 'wanted', type: 'want-to-read', limit: 20 },
+        ],
+      },
+      user,
+    );
+
+    const [recent, wanted] = result.items;
+    expect(recent?.books.map((book) => book.id)).toEqual([21, 9]);
+    expect(recent?.books[0]?.collapsedSeries).toMatchObject({ bookCount: 600, firstVolumeBookId: 21, latestVolumeBookId: 620 });
+    expect(recent?.books[1]?.collapsedSeries).toBeUndefined();
+    expect(wanted?.books[0]?.collapsedSeries).toBeUndefined();
+  });
+
+  it('keeps the flat recently added id list for id-only clients', async () => {
+    const { service, dashboardRepo, libraryService } = makeService();
+    libraryService.findAccessibleLibraryIds.mockResolvedValue([10]);
+    dashboardRepo.findRecentlyAddedBookIds.mockResolvedValue([23, 22, 21]);
+
+    await expect(service.getScrollerBookIds(ScrollerType.RECENTLY_ADDED, makeUser(), 20)).resolves.toEqual([23, 22, 21]);
+    expect(dashboardRepo.findRecentlyAddedGroups).not.toHaveBeenCalled();
   });
 
   it('rejects duplicate batch item ids', async () => {

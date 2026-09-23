@@ -11,7 +11,7 @@ import type {
 
 import { ReadingAttemptRepository, type AttemptProjection } from './reading-attempt.repository';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
-import { READING_DATE_ERROR_CODES } from './user-book-status.constants';
+import { READING_DATE_ERROR_CODES, progressAloneStartsReading } from './user-book-status.constants';
 import { hasReachedProgressThreshold } from '../../common/utils/progress-threshold.utils';
 import { cawpileFromColumns, withoutCawpileColumns, type CawpileColumnValues } from '../../common/utils/cawpile.utils';
 
@@ -336,6 +336,8 @@ export class ReadingAttemptService {
       }
       if (!active && !isFinished) {
         if (!hasCompleted && !hasReachedProgressThreshold(input.progress, input.readingThreshold)) return null;
+        const hasEvidence = input.strongRereadEvidence || input.meaningfulActivity;
+        if (!hasEvidence && !progressAloneStartsReading(input.progress, input.origin)) return null;
         active = await this.repo.createActive(tx, {
           userId: input.userId,
           bookId: input.bookId,

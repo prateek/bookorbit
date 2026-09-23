@@ -137,7 +137,7 @@ describe('Dashboard random scroller (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, ()
 
       const unnumbered = await createSeries();
       const unnumberedFirst = await seedBook(main, { seriesId: unnumbered, seriesIndex: '1' });
-      const unnumberedLoose = await seedBook(main, { seriesId: unnumbered });
+      await seedBook(main, { seriesId: unnumbered });
 
       const issues = await createSeries();
       await seedBook(main, { seriesId: issues });
@@ -150,18 +150,9 @@ describe('Dashboard random scroller (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, ()
       const splitMainFirst = await seedBook(main, { seriesId: split, seriesIndex: '3' });
       await seedBook(main, { seriesId: split, seriesIndex: '4' });
 
-      expectedIds = [
-        standalone,
-        unstartedFirst,
-        novella,
-        ninth,
-        firstPresent,
-        unnumberedFirst,
-        unnumberedLoose,
-        firstIssue,
-        splitOtherFirst,
-        splitMainFirst,
-      ].sort((left, right) => left - right);
+      expectedIds = [standalone, unstartedFirst, novella, ninth, firstPresent, unnumberedFirst, firstIssue, splitOtherFirst, splitMainFirst].sort(
+        (left, right) => left - right,
+      );
     });
 
     it('offers each series only at its first present volume in each library', async () => {

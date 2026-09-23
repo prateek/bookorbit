@@ -38,7 +38,7 @@ function handleDismiss() {
         <span v-if="copy.message" class="mt-0.5 block text-[12.5px] leading-normal text-muted-foreground">{{ copy.message }}</span>
       </span>
       <span
-        class="min-w-7 shrink-0 whitespace-nowrap text-end text-[11.5px] text-muted-foreground group-focus-within:opacity-0 group-hover:opacity-0 pointer-coarse:me-8 pointer-coarse:group-focus-within:opacity-100 pointer-coarse:group-hover:opacity-100"
+        class="min-w-7 shrink-0 whitespace-nowrap text-end text-[11.5px] text-muted-foreground group-focus-within:opacity-0 group-hover:opacity-0 pointer-coarse:me-9 pointer-coarse:group-focus-within:opacity-100 pointer-coarse:group-hover:opacity-100"
       >
         {{ time }}
       </span>
@@ -47,7 +47,7 @@ function handleDismiss() {
     <button
       type="button"
       :aria-label="$t('notifications.dismiss')"
-      class="absolute end-2.5 top-1 grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 pointer-coarse:opacity-100"
+      class="absolute end-2.5 top-1 grid size-7 pointer-coarse:end-0 pointer-coarse:top-0 pointer-coarse:size-11 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 pointer-coarse:opacity-100"
       @click="handleDismiss"
     >
       <X :size="14" aria-hidden="true" />

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, max, min, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { BOOK_FORMATS, isAudioFormat, type ContentFilterRules, type ReadStatus } from '@bookorbit/types';
+import { BOOK_FORMATS, compareSeriesIndices, isAudioFormat, parseSeriesIndex, type ContentFilterRules, type ReadStatus } from '@bookorbit/types';
 
 import { DB } from '../../db';
 import { workKeySql } from '../../db/book-work-key';
@@ -9,8 +9,9 @@ import * as schema from '../../db/schema';
 import { audiobookProgress, bookFiles, bookMetadata, books, bookSeries, readingProgress, userBookStatus } from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { excludeAudioOnlyBooks } from '../../common/utils/audio-only-book-sql.utils';
-import { seriesIndexSortKey, seriesOrderRank, seriesVolumeSortKey } from '../../common/utils/series-index-sql.utils';
+import { seriesIndexSortKey, seriesOrderRank, seriesReadingOrderBy, seriesVolumeSortKey } from '../../common/utils/series-index-sql.utils';
 import { seriesUnitRank } from '../../common/utils/series-unit.utils';
+import { stackArrivals } from './dashboard-arrivals.calculations';
 
 type Db = NodePgDatabase<typeof schema>;
 type UpNextInSeriesRow = { id: number };
@@ -28,6 +29,9 @@ export interface RecentArrival {
 type RandomCandidateRow = { sampleIndex: number; id: number };
 const AUDIO_FORMATS = BOOK_FORMATS.filter(isAudioFormat);
 const CONTINUE_SCROLLER_EXCLUDED_READ_STATUSES = ['unread', 'read', 'skimmed', 'abandoned'] as const satisfies readonly ReadStatus[];
+// Reading progress alone is not enough: opening a chapter below the library reading threshold
+// records progress without starting the book, and those peeks must stay off the shelf.
+const CONTINUE_READING_STATUSES = ['reading', 'rereading'] as const satisfies readonly ReadStatus[];
 const DISCOVERY_EXCLUDED_READ_STATUSES = ['reading', 'rereading', 'on_hold', 'read', 'skimmed', 'abandoned'] as const satisfies readonly ReadStatus[];
 // Three independent pivots per requested row tolerate moderate collisions from
 // sparse eligibility. The ceiling prevents large requests from multiplying probes.
@@ -36,6 +40,93 @@ const RANDOM_MAX_PIVOTS = 60;
 // books.id is serial (int4). An explicit ceiling keeps the highest pivot's upper bound an index
 // condition; a null test in its place would leave the bound as a filter the scan cannot stop on.
 const POSTGRES_INTEGER_MAX = 2_147_483_647;
+// Recently added is read in keyset pages so one serial dropping hundreds of chapters cannot
+// fill the shelf: each later page skips the series already grouped. Both caps bound the work.
+const RECENTLY_ADDED_PAGE_MULTIPLIER = 10;
+const RECENTLY_ADDED_MIN_PAGE = 100;
+const RECENTLY_ADDED_MAX_PAGE = 500;
+const RECENTLY_ADDED_MAX_PAGES = 4;
+// A folded series counts every entry added within a day of its newest one, so a bulk import
+// reads as one drop even when it is far larger than the pages scanned to build the shelf.
+const RECENTLY_ADDED_DROP_WINDOW = '24 hours';
+
+type RecentlyAddedRow = { id: number; seriesId: number | null; seriesIndex: string | null; addedAt: Date; magazineName?: string | null };
+// The keyset cursor keeps Postgres' microsecond text form: a JS Date would round it to the
+// millisecond and skip rows that land between the rounded and the stored value.
+type RecentlyAddedPageRow = RecentlyAddedRow & { addedAtKey: string };
+type RecentlyAddedSeriesSummaryRow = { seriesId: number; bookCount: number; firstBookId: number; lastBookId: number };
+
+/**
+ * One recently added book, or every recently added book of one series, as a single shelf entry.
+ * Magazines keep their own rule: each issue is an entry, or each arrival of issues when stacked.
+ */
+export interface RecentlyAddedGroup {
+  /** The earliest new entry in series reading order: the first new chapter a reader would open. */
+  bookId: number;
+  seriesId: number | null;
+  /** The magazine an issue belongs to, null for books. */
+  magazineName: string | null;
+  /** Scanned books in series order. Bounded by the scanned pages; use `bookCount` for how many are new. */
+  bookIds: number[];
+  /** Every new entry of the series, including those past the scanned pages. */
+  bookCount: number;
+  /** The latest new entry in series reading order. */
+  lastBookId: number;
+  latestAddedAt: Date;
+}
+
+function compareRecentlyAddedSeriesOrder(left: RecentlyAddedRow, right: RecentlyAddedRow): number {
+  const leftIndex = parseSeriesIndex(left.seriesIndex);
+  const rightIndex = parseSeriesIndex(right.seriesIndex);
+  if (leftIndex != null && rightIndex != null) {
+    const byIndex = compareSeriesIndices(leftIndex, rightIndex);
+    if (byIndex !== 0) return byIndex;
+  } else if (leftIndex != null) {
+    return -1;
+  } else if (rightIndex != null) {
+    return 1;
+  }
+  const byAddedAt = left.addedAt.getTime() - right.addedAt.getTime();
+  return byAddedAt !== 0 ? byAddedAt : left.id - right.id;
+}
+
+/** The issues a stacked shelf shows, each with how many arrived together with it. */
+function countStackedIssues(rows: RecentlyAddedRow[]): Map<number, number> {
+  const issues = new Map(rows.filter((row) => row.magazineName != null).map((row) => [row.id, { ...row, seriesName: row.magazineName ?? null }]));
+  const { bookIds, stacks } = stackArrivals([...issues.values()], issues.size);
+  const counts = new Map(bookIds.map((id) => [id, 1]));
+  for (const { bookId, count } of stacks) counts.set(bookId, count);
+  return counts;
+}
+
+export function groupRecentlyAddedRows(rows: RecentlyAddedRow[], limit: number, stackIssues = false): RecentlyAddedGroup[] {
+  const issueCounts = stackIssues ? countStackedIssues(rows) : null;
+  const groups = new Map<string, RecentlyAddedRow[]>();
+  const seenIds = new Set<number>();
+  for (const row of rows) {
+    if (seenIds.has(row.id)) continue;
+    seenIds.add(row.id);
+    const isIssue = row.magazineName != null;
+    if (isIssue && issueCounts && !issueCounts.has(row.id)) continue;
+    const key = row.seriesId == null || isIssue ? `book:${row.id}` : `series:${row.seriesId}`;
+    const existing = groups.get(key);
+    if (existing) existing.push(row);
+    else if (groups.size < limit) groups.set(key, [row]);
+  }
+
+  return [...groups.values()].map((members) => {
+    const ordered = [...members].sort(compareRecentlyAddedSeriesOrder);
+    return {
+      bookId: ordered[0].id,
+      seriesId: ordered[0].seriesId,
+      magazineName: ordered[0].magazineName ?? null,
+      bookIds: ordered.map((member) => member.id),
+      bookCount: issueCounts?.get(ordered[0].id) ?? ordered.length,
+      lastBookId: ordered[ordered.length - 1].id,
+      latestAddedAt: members[0].addedAt,
+    };
+  });
+}
 
 function selectionClauses(options: ScrollerSelectionOptions): SQL[] {
   return options.excludeAudioOnly ? [excludeAudioOnlyBooks()] : [];
@@ -65,18 +156,130 @@ export class DashboardRepository {
     return rows.map((row) => row.id);
   }
 
-  /** The latest books with the magazine each issue belongs to, newest first. */
-  async findRecentArrivals(accessibleLibraryIds: number[], limit: number, contentFilters?: ContentFilterRules): Promise<RecentArrival[]> {
-    if (accessibleLibraryIds.length === 0) return [];
+  /**
+   * The recently added shelf with each series folded into one entry, newest series first.
+   *
+   * Pages walk `added_at` newest first. The first page groups whatever it finds; every later page
+   * skips the series already grouped, so a large drop from one series costs one page instead of
+   * crowding everything else off the shelf. With `stackIssues`, magazine issues that arrived
+   * together share an entry; a scan that ends among issues reads on, within the page cap, to count them.
+   */
+  async findRecentlyAddedGroups(
+    accessibleLibraryIds: number[],
+    limit: number,
+    contentFilters?: ContentFilterRules,
+    stackIssues = false,
+  ): Promise<RecentlyAddedGroup[]> {
+    if (accessibleLibraryIds.length === 0 || limit <= 0) return [];
     const cfClauses = contentFilters ? buildContentFilterClauses(contentFilters, this.db) : [];
-    return this.db
-      .select({ id: books.id, addedAt: books.addedAt, seriesId: bookSeries.id, seriesName: bookSeries.name })
-      .from(books)
-      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
-      .leftJoin(bookSeries, and(eq(bookSeries.id, bookMetadata.seriesId), eq(bookSeries.kind, 'periodical')))
-      .where(and(inArray(books.libraryId, accessibleLibraryIds), ...cfClauses))
-      .orderBy(desc(books.addedAt), desc(books.id))
-      .limit(limit);
+    const pageSize = Math.min(Math.max(limit * RECENTLY_ADDED_PAGE_MULTIPLIER, RECENTLY_ADDED_MIN_PAGE), RECENTLY_ADDED_MAX_PAGE);
+
+    const rows: RecentlyAddedPageRow[] = [];
+    const groupedSeriesIds = new Set<number>();
+    let groupCount = 0;
+    let endsAmongIssues = false;
+    let cursor: RecentlyAddedPageRow | null = null;
+
+    for (let page = 0; page < RECENTLY_ADDED_MAX_PAGES && (groupCount < limit || endsAmongIssues); page++) {
+      const excludedSeriesIds = page === 0 ? [] : [...groupedSeriesIds];
+      const pageRows: RecentlyAddedPageRow[] = await this.db
+        .select({
+          id: books.id,
+          seriesId: bookMetadata.seriesId,
+          seriesIndex: bookMetadata.seriesIndex,
+          addedAt: books.addedAt,
+          addedAtKey: sql<string>`${books.addedAt}::text`,
+          magazineName: bookSeries.name,
+        })
+        .from(books)
+        .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+        .leftJoin(bookSeries, and(eq(bookSeries.id, bookMetadata.seriesId), eq(bookSeries.kind, 'periodical')))
+        .where(
+          and(
+            inArray(books.libraryId, accessibleLibraryIds),
+            cursor ? sql`(${books.addedAt}, ${books.id}) < (${cursor.addedAtKey}::timestamptz, ${cursor.id}::integer)` : undefined,
+            excludedSeriesIds.length > 0 ? or(isNull(bookMetadata.seriesId), notInArray(bookMetadata.seriesId, excludedSeriesIds)) : undefined,
+            ...cfClauses,
+          ),
+        )
+        .orderBy(desc(books.addedAt), desc(books.id))
+        .limit(pageSize);
+
+      rows.push(...pageRows);
+      groupCount = groupRecentlyAddedRows(rows, limit, stackIssues).length;
+      for (const row of pageRows) if (row.seriesId != null && row.magazineName == null) groupedSeriesIds.add(row.seriesId);
+      if (pageRows.length < pageSize) break;
+      cursor = pageRows[pageRows.length - 1];
+      endsAmongIssues = stackIssues && cursor.magazineName != null;
+    }
+
+    const groups = groupRecentlyAddedRows(rows, limit, stackIssues);
+    return this.withSeriesDropSummaries(groups, rows, accessibleLibraryIds, cfClauses);
+  }
+
+  /**
+   * Replaces each series group's scanned view with the whole drop: the scan stops at a few pages
+   * and later pages skip grouped series, so a big import would otherwise undercount and open
+   * mid-series. A series' drop is every entry added since the earlier of its oldest scanned entry
+   * and one day before its newest entry. One grouped query, bounded by the page's series.
+   */
+  private async withSeriesDropSummaries(
+    groups: RecentlyAddedGroup[],
+    rows: RecentlyAddedPageRow[],
+    accessibleLibraryIds: number[],
+    cfClauses: SQL[],
+  ): Promise<RecentlyAddedGroup[]> {
+    const seriesIds = new Set(groups.flatMap((group) => (group.seriesId == null || group.magazineName !== null ? [] : [group.seriesId])));
+    if (seriesIds.size === 0) return groups;
+
+    // Rows arrive newest first, so the first sighting of a series is its newest scanned entry and the last its oldest.
+    const scannedKeys = new Map<number, { newest: string; oldest: string }>();
+    for (const row of rows) {
+      if (row.seriesId == null || !seriesIds.has(row.seriesId)) continue;
+      const keys = scannedKeys.get(row.seriesId);
+      if (keys) keys.oldest = row.addedAtKey;
+      else scannedKeys.set(row.seriesId, { newest: row.addedAtKey, oldest: row.addedAtKey });
+    }
+
+    const windowValues = sql.join(
+      [...scannedKeys].map(
+        ([seriesId, keys]) =>
+          sql`(${seriesId}::integer, least(${keys.oldest}::timestamptz, ${keys.newest}::timestamptz - ${RECENTLY_ADDED_DROP_WINDOW}::interval))`,
+      ),
+      sql`, `,
+    );
+    const readingOrderAsc = sql.join(
+      [...seriesReadingOrderBy(bookMetadata, bookMetadata.publishedDate, 'ASC'), sql`${books.addedAt} asc`, sql`${books.id} asc`],
+      sql`, `,
+    );
+    const readingOrderDesc = sql.join(
+      [...seriesReadingOrderBy(bookMetadata, bookMetadata.publishedDate, 'DESC'), sql`${books.addedAt} desc`, sql`${books.id} desc`],
+      sql`, `,
+    );
+    const filters = and(inArray(books.libraryId, accessibleLibraryIds), ...cfClauses);
+
+    const result = await this.db.execute<RecentlyAddedSeriesSummaryRow>(sql`
+      with drop_windows(series_id, window_start) as (
+        values ${windowValues}
+      )
+      select distinct on (${bookMetadata.seriesId})
+        ${bookMetadata.seriesId} as "seriesId",
+        ${books.id} as "firstBookId",
+        (count(*) over (partition by ${bookMetadata.seriesId}))::int as "bookCount",
+        first_value(${books.id}) over (partition by ${bookMetadata.seriesId} order by ${readingOrderDesc}) as "lastBookId"
+      from ${books}
+      inner join ${bookMetadata} on ${bookMetadata.bookId} = ${books.id}
+      inner join drop_windows on drop_windows.series_id = ${bookMetadata.seriesId} and ${books.addedAt} >= drop_windows.window_start
+      where ${filters}
+      order by ${bookMetadata.seriesId}, ${readingOrderAsc}
+    `);
+
+    const summaries = new Map(result.rows.map((row) => [row.seriesId, row]));
+    return groups.map((group) => {
+      const summary = group.seriesId == null ? undefined : summaries.get(group.seriesId);
+      if (!summary || summary.bookCount < group.bookIds.length) return group;
+      return { ...group, bookId: summary.firstBookId, bookCount: summary.bookCount, lastBookId: summary.lastBookId };
+    });
   }
 
   /**
@@ -121,14 +324,14 @@ export class DashboardRepository {
       .from(books)
       .leftJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
       .leftJoin(readingProgress, and(eq(readingProgress.bookFileId, bookFiles.id), eq(readingProgress.userId, userId)))
-      .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
       .where(
         and(
           inArray(books.libraryId, accessibleLibraryIds),
           eq(books.status, 'present'),
           or(isNull(bookFiles.format), notInArray(bookFiles.format, AUDIO_FORMATS)),
           sql`${readingProgress.percentage} > 0 and ${readingProgress.percentage} < 100`,
-          or(isNull(userBookStatus.bookId), notInArray(userBookStatus.status, [...CONTINUE_SCROLLER_EXCLUDED_READ_STATUSES])),
+          inArray(userBookStatus.status, [...CONTINUE_READING_STATUSES]),
           ...cfClauses,
         ),
       )
@@ -146,14 +349,14 @@ export class DashboardRepository {
       .from(books)
       .leftJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
       .leftJoin(readingProgress, and(eq(readingProgress.bookFileId, bookFiles.id), eq(readingProgress.userId, userId)))
-      .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
+      .innerJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, userId)))
       .where(
         and(
           inArray(books.libraryId, accessibleLibraryIds),
           eq(books.status, 'present'),
           or(isNull(bookFiles.format), notInArray(bookFiles.format, AUDIO_FORMATS)),
           sql`${readingProgress.percentage} > 0 and ${readingProgress.percentage} < 100`,
-          or(isNull(userBookStatus.bookId), notInArray(userBookStatus.status, [...CONTINUE_SCROLLER_EXCLUDED_READ_STATUSES])),
+          inArray(userBookStatus.status, [...CONTINUE_READING_STATUSES]),
           ...cfClauses,
         ),
       );
@@ -352,6 +555,7 @@ export class DashboardRepository {
           ${books.libraryId} as library_id,
 	          ${bookMetadata.seriesId} as series_id,
           ${bookMetadata.seriesIndex} as series_index,
+          ${bookMetadata.publishedDate} as published_date,
           ${seriesUnitRank(bookMetadata.seriesUnit)} as unit_rank,
           ${seriesVolumeSortKey(bookMetadata.seriesVolumeIndex)} as run_key,
           ${books.addedAt} as added_at,
@@ -381,7 +585,6 @@ export class DashboardRepository {
         where ${books.libraryId} in (${libraryIdList})
           and ${books.status} = 'present'
 	          and ${bookMetadata.seriesId} is not null
-          and ${bookMetadata.seriesIndex} is not null
           ${filterSql}
       ),
       -- A volume counts as read, started or untouched by its whole work: finishing the audiobook
@@ -404,6 +607,7 @@ export class DashboardRepository {
           ssb.library_id,
 	          ssb.series_id,
           ssb.series_index,
+          ssb.published_date,
           ssb.unit_rank,
           ssb.run_key,
           ssb.added_at,
@@ -414,12 +618,12 @@ export class DashboardRepository {
           lag(ssb.work_completed) over (
 	            partition by ssb.library_id, ssb.series_id, ssb.unit_rank
             order by ssb.run_key asc, ${seriesIndexSortKey(sql.raw('ssb.series_index'))} asc,
-              ssb.series_index collate "C" asc, ssb.added_at asc, ssb.id asc
+              ssb.series_index collate "C" asc, ssb.published_date asc nulls last, ssb.added_at asc, ssb.id asc
           ) as previous_is_completed,
           lag(ssb.work_completion_updated_at) over (
 	            partition by ssb.library_id, ssb.series_id, ssb.unit_rank
             order by ssb.run_key asc, ${seriesIndexSortKey(sql.raw('ssb.series_index'))} asc,
-              ssb.series_index collate "C" asc, ssb.added_at asc, ssb.id asc
+              ssb.series_index collate "C" asc, ssb.published_date asc nulls last, ssb.added_at asc, ssb.id asc
           ) as previous_completion_updated_at
         from work_series_books ssb
       ),
@@ -428,7 +632,7 @@ export class DashboardRepository {
 	        select distinct on (os.library_id, os.series_id, os.unit_rank)
           os.id,
           os.work_key,
-          os.previous_completion_updated_at
+          greatest(os.previous_completion_updated_at, os.added_at) as offered_at
         from ordered_series os
         where os.previous_is_completed = true
           and os.is_completed = false
@@ -436,16 +640,16 @@ export class DashboardRepository {
           and os.work_unstarted
           ${candidateSql}
 	        order by os.library_id, os.series_id, os.unit_rank, os.run_key asc, ${seriesIndexSortKey(sql.raw('os.series_index'))} asc,
-            os.series_index collate "C" asc, os.added_at asc, os.id asc
+            os.series_index collate "C" asc, os.published_date asc nulls last, os.added_at asc, os.id asc
       ),
       work_candidates as (
-        select distinct on (nc.work_key) nc.id, nc.previous_completion_updated_at
+        select distinct on (nc.work_key) nc.id, nc.offered_at
         from next_candidates nc
-        order by nc.work_key, nc.previous_completion_updated_at desc nulls last, nc.id asc
+        order by nc.work_key, nc.offered_at desc nulls last, nc.id asc
       )
       select wc.id
       from work_candidates wc
-      order by wc.previous_completion_updated_at desc nulls last, wc.id desc
+      order by wc.offered_at desc nulls last, wc.id desc
       limit ${limit}
     `);
 
@@ -487,25 +691,23 @@ export class DashboardRepository {
     // Discovery offers a series only at its first volume present in the library; a started series
     // belongs to Up Next in Series. Earlier volumes count whatever the reader's filters or status,
     // so the series stays out rather than surfacing mid-way. The probe stops at the first earlier
-    // present volume it finds. A book with neither a unit nor a number has no known place among
-    // volumes, so only chapters or issues come before it.
+    // present volume it finds. Entries that share a place, as unnumbered web serial chapters do,
+    // open in release order.
+    const seriesPlace = (alias: string) =>
+      sql`${seriesOrderRank(sql.raw(`${alias}.series_unit`), sql.raw(`${alias}.series_index`))}, ${seriesVolumeSortKey(sql.raw(`${alias}.series_volume_index`))}`;
     const isSeriesOpener = sql`not exists (
       select 1
       from ${bookMetadata} candidate_metadata
       inner join ${bookMetadata} earlier_metadata on earlier_metadata.series_id = candidate_metadata.series_id
         and (
-          ${seriesOrderRank(sql.raw('earlier_metadata.series_unit'), sql.raw('earlier_metadata.series_index'))},
-          ${seriesVolumeSortKey(sql.raw('earlier_metadata.series_volume_index'))},
-          ${seriesIndexSortKey(sql.raw('earlier_metadata.series_index'))}
-        ) < (
-          ${seriesOrderRank(sql.raw('candidate_metadata.series_unit'), sql.raw('candidate_metadata.series_index'))},
-          ${seriesVolumeSortKey(sql.raw('candidate_metadata.series_volume_index'))},
-          ${seriesIndexSortKey(sql.raw('candidate_metadata.series_index'))}
-        )
-        and (
-          candidate_metadata.series_index is not null
-          or candidate_metadata.series_unit is not null
-          or ${seriesUnitRank(sql.raw('earlier_metadata.series_unit'))} = 1
+          (${seriesPlace('earlier_metadata')}, ${seriesIndexSortKey(sql.raw('earlier_metadata.series_index'))})
+            < (${seriesPlace('candidate_metadata')}, ${seriesIndexSortKey(sql.raw('candidate_metadata.series_index'))})
+          or (
+            (${seriesPlace('earlier_metadata')}) = (${seriesPlace('candidate_metadata')})
+            and earlier_metadata.series_index is not distinct from candidate_metadata.series_index
+            and (coalesce(earlier_metadata.published_date, 'infinity'::date), earlier_metadata.book_id)
+              < (coalesce(candidate_metadata.published_date, 'infinity'::date), candidate_metadata.book_id)
+          )
         )
       inner join ${books} earlier_book on earlier_book.id = earlier_metadata.book_id
       where candidate_metadata.book_id = ${books.id}
