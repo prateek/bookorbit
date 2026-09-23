@@ -35,6 +35,8 @@ withDefaults(
   { linked: null },
 )
 
+const menuOpen = defineModel<boolean>('menuOpen', { default: false })
+
 const emit = defineEmits<{
   primary: [event: MouseEvent]
   'quick-view': []
@@ -132,7 +134,7 @@ function handleMenuOpenChange(open: boolean) {
           <PanelRight class="size-[1em]" aria-hidden="true" />
         </button>
 
-        <DropdownMenu v-if="showMenu" @update:open="handleMenuOpenChange">
+        <DropdownMenu v-if="showMenu" v-model:open="menuOpen" @update:open="handleMenuOpenChange">
           <DropdownMenuTrigger as-child>
             <button
               type="button"

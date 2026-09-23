@@ -219,8 +219,8 @@ describe('DashboardBoard', () => {
         'your-authors',
         'your-series',
         'get-started',
-        'shelf Discover Something New',
         'shelf Recently Added',
+        'shelf Discover Something New',
       ])
     })
 
@@ -231,6 +231,7 @@ describe('DashboardBoard', () => {
       expect(shown.slice(0, 3)).toEqual(['currently-reading', 'reading-goal', 'pick-for-me'])
       expect(shown).not.toContain('highlight-of-the-day')
       expect(shown).toContain('shelf Continue Reading')
+      expect(shown).toContain('shelf Up Next in Series')
       expect(shown).not.toContain('shelf Continue Listening')
     })
 

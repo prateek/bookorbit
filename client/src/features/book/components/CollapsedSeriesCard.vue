@@ -15,6 +15,9 @@ import ActivateLink from '@/components/ActivateLink.vue'
 import { useOpenInNewTab } from '@/composables/useOpenInNewTab'
 import { issueChipText, latestIssueText } from '@/features/series/lib/magazine-summary'
 import { bookSeriesKind, seriesLocation as seriesPageLocation } from '@/features/series/lib/series-location'
+import { useGridCardLabels } from '../composables/useGridCardLabels'
+import { seriesCoverSeed } from '../lib/cover-seed'
+import { decodeHtmlEntities } from '../lib/display-text'
 
 const MAX_COLLAPSED_STACK_COVERS = 3
 const STACK_COVER_STEP_PCT = 8
@@ -34,13 +37,19 @@ const { openInNewTabIfRequested } = useOpenInNewTab()
 const injectedCoverAspectRatio = inject(COVER_ASPECT_RATIO_KEY, ref(DEFAULT_COVER_ASPECT_RATIO))
 const effectiveCoverAspectRatio = computed(() => props.coverAspectRatio ?? props.book.coverAspectRatio ?? injectedCoverAspectRatio.value)
 const { coverUrl } = useCoverVersions()
-const { seriesCardCoverMode, bookCoverDisplayMode, gridCardPrimaryLabel, gridCardSecondaryLabel, cardInfoMode, cardOverlays } = useDisplaySettings()
+const { seriesCardCoverMode, bookCoverDisplayMode, cardOverlays } = useDisplaySettings()
+const {
+  effectiveCardInfoMode: cardInfoMode,
+  effectivePrimaryLabel: gridCardPrimaryLabel,
+  effectiveSecondaryLabel: gridCardSecondaryLabel,
+} = useGridCardLabels()
 
 const collapsed = computed(() => props.book.collapsedSeries!)
 const seriesKind = computed(() => bookSeriesKind(props.book))
 const isMagazine = computed(() => seriesKind.value === 'periodical')
 const seriesIcon = computed(() => (isMagazine.value ? Newspaper : Library))
-const seriesName = computed(() => props.book.seriesName ?? '')
+const seriesName = computed(() => decodeHtmlEntities(props.book.seriesName ?? ''))
+const coverSeed = computed(() => (seriesName.value.trim() ? seriesCoverSeed(seriesName.value) : `series-${props.book.seriesId ?? props.book.id}`))
 const authorLine = computed(() => props.book.authors.join(', ') || null)
 const authorQuery = computed(() => props.book.authors[0] ?? null)
 const hoverTitleClampClass = computed(() => (effectiveCoverAspectRatio.value === '1/1' ? 'line-clamp-1' : 'line-clamp-2'))
@@ -61,7 +70,11 @@ const mosaicCoverIds = computed(() => allCoverIds.value.slice(0, 4))
 const tileCount = computed(() => Math.max(mosaicCoverIds.value.length, 1))
 const failedCovers = ref(new Set<number>())
 const loadedCovers = ref(new Set<number>())
-const activeStackCoverIds = computed(() => allCoverIds.value.filter((bookId) => !failedCovers.value.has(bookId)))
+// Only the representative book's hasCover is known here; requesting its thumbnail when it has none just 404s.
+function isCoverUnavailable(bookId: number): boolean {
+  return failedCovers.value.has(bookId) || (bookId === props.book.id && !props.book.hasCover)
+}
+const activeStackCoverIds = computed(() => allCoverIds.value.filter((bookId) => !isCoverUnavailable(bookId)))
 /** The date on the front cover is the newest issue's, so that issue stays in front even without a cover of its own. */
 const stackCoverIds = computed(() => {
   const ids = activeStackCoverIds.value
@@ -221,7 +234,10 @@ function resolveSeriesLabel(field: GridCardLabelField): string | null {
 }
 
 const primaryLabelText = computed(() => resolveSeriesLabel(gridCardPrimaryLabel.value))
-const secondaryLabelText = computed(() => resolveSeriesLabel(gridCardSecondaryLabel.value))
+const secondaryLabelText = computed(() => {
+  const text = resolveSeriesLabel(gridCardSecondaryLabel.value)
+  return text === primaryLabelText.value ? null : text
+})
 
 const showLabels = computed(() => props.showLabel && cardInfoMode.value === 'below-cover')
 /** A magazine's two lines are its name and its newest issue, whatever fields the books show; a hidden field gives up its line. */
@@ -271,10 +287,10 @@ const secondaryLabelLocation = computed(() => (gridCardSecondaryLabel.value === 
           >
             <BookCoverArtwork
               :src="coverUrl(bookId, 'thumbnail', coverVersionFor(bookId))"
-              :has-cover="!isMagazine || bookId !== book.id || (book.hasCover && !failedCovers.has(bookId))"
+              :has-cover="!isCoverUnavailable(bookId)"
               :title="seriesName"
               :author-line="authorLine"
-              :seed="`series-${bookId}`"
+              :seed="coverSeed"
               :frame-aspect-ratio="effectiveCoverAspectRatio"
               alt=""
               loading="lazy"
@@ -299,7 +315,13 @@ const secondaryLabelLocation = computed(() => (gridCardSecondaryLabel.value === 
             class="absolute inset-x-[24%] bottom-[6%] top-[6%] overflow-hidden rounded-md shadow-[0_12px_28px_-18px_rgba(15,23,42,0.7)]"
             data-testid="series-cover-stack-fallback"
           >
-            <BookCoverPlaceholder title="" author-line="" :is-audio="false" seed="series-empty" />
+            <BookCoverPlaceholder :title="seriesName" :author-line="authorLine" :is-audio="false" :seed="coverSeed" />
+            <div
+              class="absolute right-1.5 top-1.5 z-20 rounded-sm bg-black/70 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-white"
+              data-testid="series-count-badge"
+            >
+              {{ collapsed.bookCount }}
+            </div>
           </div>
         </div>
 
@@ -331,10 +353,10 @@ const secondaryLabelLocation = computed(() => (gridCardSecondaryLabel.value === 
                 :class="loadedCovers.has(bookId) && !failedCovers.has(bookId) ? 'opacity-0 pointer-events-none' : 'opacity-100'"
                 aria-hidden="true"
               >
-                <BookCoverPlaceholder title="" author-line="" :is-audio="false" :seed="`series-${bookId}`" />
+                <BookCoverPlaceholder title="" author-line="" :is-audio="false" :seed="coverSeed" />
               </div>
               <img
-                v-if="!failedCovers.has(bookId)"
+                v-if="!isCoverUnavailable(bookId)"
                 :src="coverUrl(bookId, 'thumbnail', coverVersionFor(bookId))"
                 class="absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ease-out"
                 :class="loadedCovers.has(bookId) ? 'opacity-100' : 'opacity-0'"
@@ -343,11 +365,11 @@ const secondaryLabelLocation = computed(() => (gridCardSecondaryLabel.value === 
                 @load="() => handleCoverLoad(bookId)"
                 @error="() => handleCoverError(bookId)"
               />
-              <span v-if="!loadedCovers.has(bookId) && !failedCovers.has(bookId)" class="absolute inset-0 z-[1] animate-pulse bg-foreground/5" />
+              <span v-if="!loadedCovers.has(bookId) && !isCoverUnavailable(bookId)" class="absolute inset-0 z-[1] animate-pulse bg-foreground/5" />
             </div>
           </template>
           <div v-if="mosaicCoverIds.length === 0" class="relative overflow-hidden" :class="tileClass(0)" data-testid="series-cover-fallback">
-            <BookCoverPlaceholder title="" author-line="" :is-audio="false" seed="series-empty" />
+            <BookCoverPlaceholder :title="seriesName" author-line="" :is-audio="false" :seed="coverSeed" />
           </div>
         </div>
 

@@ -223,6 +223,9 @@ export function useBookListPage<Id extends ViewScopeId = number>(options: BookLi
     else deselectAll(ids)
   }
 
+  const selectableLoadedCount = computed(() => books.value.reduce((count, book) => (book.collapsedSeries ? count : count + 1), 0))
+  const allLoadedSelected = computed(() => selectableLoadedCount.value > 0 && selectedCount.value >= selectableLoadedCount.value)
+
   function reload() {
     viewWindow.reset()
     viewWindow.refreshBuckets()
@@ -464,6 +467,7 @@ export function useBookListPage<Id extends ViewScopeId = number>(options: BookLi
     handleImportTableBackup,
     handleTableDensityChange,
     handleSelectAllLoaded,
+    allLoadedSelected,
     ...shell,
     moveToLibraryOpen: moveTarget.open,
     movePayload: moveTarget.payload,

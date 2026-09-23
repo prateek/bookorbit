@@ -38,6 +38,7 @@ const { t } = useI18n()
     @first-visible-index="page.handleFirstVisibleIndex"
     @action="page.handleBookAction"
     @select="page.handleSelect"
+    @update:book="page.handleTableBookUpdate"
   />
 
   <div v-if="page.effectiveViewMode === 'list' && page.contiguousPrefix.length > 0" class="flex flex-col divide-y divide-border">

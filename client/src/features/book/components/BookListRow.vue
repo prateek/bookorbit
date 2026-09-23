@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { BookCard, BookFileRef } from '@bookorbit/types'
+import type { BookCard, BookFileRef, ReadStatus } from '@bookorbit/types'
 import { getBookMediaProfile, getPrimaryBookFile, READER_OPENABLE_FORMATS } from '@bookorbit/types'
 import BookCoverArtwork from './BookCoverArtwork.vue'
 import BookCoverSurface from './BookCoverSurface.vue'
@@ -43,6 +43,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useCoverVersions } from '../composables/useCoverVersions'
 import { COVER_ASPECT_RATIO_KEY, DEFAULT_COVER_ASPECT_RATIO } from '../lib/cover-aspect-ratio'
 import { useRefreshMetadata } from '../composables/useRefreshMetadata'
+import { STATUS_COLORS, STATUS_ICONS, useBookStatus } from '../composables/useBookStatus'
+import { SWIPE_THRESHOLD_PX, useTouchRowGestures, type LongPressSource } from '../composables/useTouchRowGestures'
+import { bookCoverSeed, seriesCoverSeed } from '../lib/cover-seed'
+import { decodeHtmlEntities } from '../lib/display-text'
+import { readStatusLabel } from '../lib/read-status-label'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
 import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
@@ -96,7 +101,13 @@ const seriesKind = computed(() => bookSeriesKind(props.book))
 /** The book is an issue of the series the row names, or the row is that magazine. */
 const inMagazine = computed(() => seriesKind.value === 'periodical')
 const canOpenSeries = computed(() => isCollapsedSeries.value && props.book.seriesId != null)
-const collapsedSeriesName = computed(() => props.book.seriesName?.trim() || props.book.title?.trim() || t('book.collapsedSeries.label'))
+const displayTitle = computed(() => decodeHtmlEntities(props.book.title) ?? null)
+const displaySeriesName = computed(() => decodeHtmlEntities(props.book.seriesName?.trim()) || null)
+const collapsedSeriesName = computed(() => displaySeriesName.value || displayTitle.value?.trim() || t('book.collapsedSeries.label'))
+const collapsedCoverSeed = computed(() =>
+  props.book.seriesName?.trim() ? seriesCoverSeed(props.book.seriesName) : `series-${props.book.seriesId ?? props.book.id}`,
+)
+const coverSeed = computed(() => bookCoverSeed(props.book))
 const collapsedBookCount = computed(() => collapsedSeries.value?.bookCount ?? 0)
 const collapsedReadCount = computed(() => collapsedSeries.value?.readCount ?? 0)
 const collapsedCoverIds = computed(
@@ -104,11 +115,11 @@ const collapsedCoverIds = computed(
 )
 const collapsedCoverIsStacked = computed(() => collapsedCoverIds.value.length > 1)
 const collapsedCoverContainerClass = computed(() =>
-  collapsedCoverIsStacked.value ? 'flex h-20 w-20 shrink-0 items-center' : 'flex h-20 w-16 shrink-0 items-center',
+  collapsedCoverIsStacked.value ? 'flex h-14 w-14 sm:h-20 sm:w-20 shrink-0 items-center' : 'flex h-14 w-9 sm:h-20 sm:w-16 shrink-0 items-center',
 )
 const collapsedCoverSurfaceClass = computed(() => [
   'book-cover-surface--spine-fitted relative shrink-0 overflow-hidden rounded-sm shadow-sm',
-  collapsedCoverIsStacked.value ? '-ml-8 first:ml-0 w-12 ring-1 ring-background/80' : 'w-16',
+  collapsedCoverIsStacked.value ? '-ml-6.5 sm:-ml-8 first:ml-0 w-9 sm:w-12 ring-1 ring-background/80' : 'w-9 sm:w-16',
 ])
 const collapsedKindLabel = computed(() => (inMagazine.value ? t('magazines.card.label') : t('book.collapsedSeries.label')))
 const collapsedCountLabel = computed(() =>
@@ -126,11 +137,11 @@ const collapsedProgressPercent = computed(() => {
 })
 const authorLine = computed(() => props.book.authors.join(', ') || null)
 const authorQuery = computed(() => props.book.authors[0] ?? null)
-const issueName = computed(() => (inMagazine.value && props.book.seriesName ? issueOrNumberText(t, props.book.issue) : null))
+const issueName = computed(() => (inMagazine.value && displaySeriesName.value ? issueOrNumberText(t, props.book.issue) : null))
 const seriesLine = computed(() => {
-  if (!props.book.seriesName) return null
-  if (inMagazine.value) return props.book.seriesName
-  return seriesNameWithPosition(t, props.book.seriesName, props.book.seriesIndex, props.book.seriesUnit, props.book.seriesVolumeIndex)
+  if (!displaySeriesName.value) return null
+  if (inMagazine.value) return displaySeriesName.value
+  return seriesNameWithPosition(t, displaySeriesName.value, props.book.seriesIndex, props.book.seriesUnit, props.book.seriesVolumeIndex)
 })
 
 const isMissing = computed(() => props.book.status === 'missing')
@@ -152,7 +163,85 @@ const metaLine = computed(() => {
   return parts.length > 0 ? parts.join(' · ') : null
 })
 
+const compactMetaLine = computed(() => {
+  // An issue's name above already says its date, as precisely as it is known.
+  const published = inMagazine.value && props.book.issue?.date ? null : displayPublishedDate(props.book.publishedDate, props.book.publishedYear)
+  return [seriesLine.value, issueName.value, published].filter(Boolean).join(' · ') || null
+})
+
 const visibleTags = computed(() => props.book.genres.slice(0, 2))
+
+const { setStatus } = useBookStatus()
+const localReadStatus = ref<ReadStatus | null>(props.book.readStatus?.status ?? null)
+watch(
+  () => props.book.readStatus?.status,
+  (status) => {
+    localReadStatus.value = status ?? null
+  },
+)
+const isRead = computed(() => localReadStatus.value === 'read')
+const readStatusIcon = computed(() => {
+  const status = localReadStatus.value
+  if (!status || status === 'unread') return null
+  return { icon: STATUS_ICONS[status], colorClass: STATUS_COLORS[status], label: readStatusLabel(status) }
+})
+const toggleReadLabel = computed(() => (isRead.value ? t('book.actions.markAsUnread') : t('book.actions.markAsRead')))
+const toggleReadIcon = computed(() => (isRead.value ? STATUS_ICONS.unread : STATUS_ICONS.read))
+
+async function toggleRead() {
+  const previous = localReadStatus.value
+  const next: ReadStatus = previous === 'read' ? 'unread' : 'read'
+  localReadStatus.value = next
+  try {
+    const readStatus = await setStatus(props.book.id, next)
+    // Hosts patch their book list so the new state survives a re-render or a remount of this row.
+    if (readStatus?.status) emit('update:book', { ...props.book, readStatus })
+  } catch {
+    localReadStatus.value = previous
+    toast.error(t('book.actions.readStatusUpdateFailed'))
+  }
+}
+
+function handleToggleRead() {
+  void toggleRead()
+}
+
+const menuOpen = ref(false)
+const menuLabel = computed(() => t('book.card.moreActions', { title: displayTitle.value?.trim() || t('book.untitled') }))
+
+function handleLongPress(source: LongPressSource) {
+  if (props.selectionMode) {
+    if (source === 'touch') emit('select', new MouseEvent('click', { shiftKey: true }))
+    return
+  }
+  menuOpen.value = true
+}
+
+const {
+  swipeOffset,
+  swiping,
+  handlePointerDown,
+  handlePointerMove,
+  handlePointerUp,
+  handlePointerCancel,
+  handleContextMenu: handleGestureContextMenu,
+  consumeSuppressedClick,
+} = useTouchRowGestures({
+  onLongPress: handleLongPress,
+  onSwipeLeft: handleToggleRead,
+  canSwipe: () => !props.selectionMode,
+  canLongPress: () => !isCollapsedSeries.value,
+})
+const swipeArmed = computed(() => swipeOffset.value <= -SWIPE_THRESHOLD_PX)
+const swipeStyle = computed(() => (swiping.value ? { transform: `translateX(${swipeOffset.value}px)` } : undefined))
+
+/** The browser's own menu is what offers "Open link in new tab", so a right-click keeps it on links and opens the row's menu elsewhere. */
+function handleContextMenu(event: MouseEvent) {
+  const target = event.target
+  const fromTouch = 'pointerType' in event && event.pointerType === 'touch'
+  if (!fromTouch && target instanceof Element && target.closest('a[href]')) return
+  handleGestureContextMenu(event)
+}
 
 const localRating = ref<number | null>(props.book.ratingExact ?? props.book.rating)
 const isRatingLocked = computed(() => props.book.lockedFields.includes('rating'))
@@ -284,7 +373,13 @@ function collapsedCoverSrc(bookId: number): string {
   return coverUrl(bookId, 'thumbnail', collapsedCoverVersion(bookId))
 }
 
+// Only the representative book's hasCover is known; other ids fall back to the generated cover if their image 404s.
+function collapsedCoverHasImage(bookId: number): boolean {
+  return bookId !== props.book.id || props.book.hasCover
+}
+
 function handleRowClick(event: MouseEvent) {
+  if (consumeSuppressedClick()) return
   if (props.selectionMode) {
     if (isCollapsedSeries.value) return
     emit('select', event)
@@ -311,7 +406,7 @@ function handleRowAuxClick(event: MouseEvent) {
   <div
     v-if="isCollapsedSeries"
     data-testid="collapsed-series-list-row"
-    class="flex items-center gap-3 py-3 px-2 rounded-md transition-colors"
+    class="flex items-center gap-3 py-2 sm:py-3 px-2 rounded-md transition-colors"
     :class="[
       selectionMode ? 'cursor-default select-none' : canOpenSeries ? 'cursor-pointer hover:bg-muted/50' : 'cursor-default',
       selected ? 'bg-primary/8 ring-1 ring-primary/30' : '',
@@ -331,7 +426,18 @@ function handleRowAuxClick(event: MouseEvent) {
           :is-comic="isComic"
           :style="{ aspectRatio: coverAspectRatio, zIndex: collapsedCoverLayer(i) }"
         >
-          <img :src="collapsedCoverSrc(bookId)" class="absolute inset-0 h-full w-full object-cover" loading="lazy" decoding="async" alt="" />
+          <BookCoverArtwork
+            :src="collapsedCoverSrc(bookId)"
+            :has-cover="collapsedCoverHasImage(bookId)"
+            :title="collapsedSeriesName"
+            :author-line="authorLine"
+            :is-audio="isAudiobook"
+            :seed="collapsedCoverSeed"
+            mode="fill-crop"
+            alt=""
+            :spine="false"
+            :is-comic="isComic"
+          />
         </BookCoverSurface>
       </template>
       <BookCoverSurface
@@ -349,7 +455,7 @@ function handleRowAuxClick(event: MouseEvent) {
           :title="collapsedSeriesName"
           :author-line="authorLine"
           :is-audio="isAudiobook"
-          :seed="`series-${book.seriesId ?? book.id}`"
+          :seed="collapsedCoverSeed"
           alt=""
           :spine="!isAudiobook"
           :is-comic="isComic"
@@ -395,219 +501,263 @@ function handleRowAuxClick(event: MouseEvent) {
       <ChevronRight class="size-4 text-muted-foreground transition-colors" />
     </div>
   </div>
-  <div
-    v-else
-    class="flex items-center gap-3 py-3 px-2 rounded-md transition-colors cursor-pointer"
-    :class="[
-      selectionMode ? 'cursor-pointer select-none' : '',
-      selected ? 'bg-primary/8 ring-1 ring-primary/30' : '',
-      isMissing ? 'grayscale opacity-60' : 'hover:bg-muted/50',
-    ]"
-    @click="handleRowClick"
-    @auxclick="handleRowAuxClick"
-  >
-    <!-- Selection checkbox -->
+  <div v-else class="relative overflow-hidden rounded-md" data-testid="book-list-row">
     <div
-      v-if="selectionMode"
-      data-testid="book-selection-checkbox"
-      class="h-5 w-5 rounded-xs shrink-0 flex items-center justify-center transition-colors"
-      :class="selected ? 'bg-primary' : 'border border-border bg-background'"
+      v-if="swiping"
+      data-testid="book-list-row-swipe-action"
+      class="absolute inset-0 flex items-center justify-end gap-2 rounded-md px-4 text-sm font-medium transition-colors"
+      :class="swipeArmed ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'"
+      aria-hidden="true"
     >
-      <Check v-if="selected" class="text-primary-foreground" :size="12" />
+      <component :is="toggleReadIcon" class="size-4" />
+      <span>{{ toggleReadLabel }}</span>
     </div>
-
-    <!-- Cover -->
-    <BookCoverSurface
-      size="mini"
-      class="book-cover-surface--spine-fitted w-16 rounded-xs shrink-0 overflow-hidden relative"
-      :disable-spine="isAudiobook"
-      :is-comic="isComic"
-      :class="isMissing ? 'opacity-50 grayscale' : ''"
-      :style="{ aspectRatio: coverAspectRatio }"
+    <div
+      class="relative flex items-center gap-3 py-2 sm:py-3 px-2 rounded-md cursor-pointer touch-pan-y touch-pinch-zoom [-webkit-touch-callout:none] [@media(pointer:coarse)]:select-none"
+      :class="[
+        swiping ? 'bg-background' : 'transition-[background-color,transform] duration-200',
+        selectionMode ? 'cursor-pointer select-none' : '',
+        selected ? 'bg-primary/8 ring-1 ring-inset ring-primary/30' : '',
+        isMissing ? 'grayscale opacity-60' : 'hover:bg-muted/50',
+      ]"
+      :style="swipeStyle"
+      @click="handleRowClick"
+      @auxclick="handleRowAuxClick"
+      @pointerdown="handlePointerDown"
+      @pointermove="handlePointerMove"
+      @pointerup="handlePointerUp"
+      @pointercancel="handlePointerCancel"
+      @contextmenu="handleContextMenu"
     >
-      <BookCoverArtwork
-        :src="coverSrc"
-        :has-cover="book.hasCover"
-        :title="book.title"
-        :author-line="authorLine"
-        :is-audio="isAudiobook"
-        :seed="book.title ?? String(book.id)"
-        :alt="book.title ?? ''"
-        backdrop-class="blur-md brightness-50"
-        :spine="!isAudiobook"
-        :is-comic="isComic"
-        :authors="book.authors"
-        :subtitle="book.subtitle"
-        :series-name="book.seriesName"
-        :series-index="book.seriesIndex"
-        :genres="book.genres"
-      />
-    </BookCoverSurface>
-
-    <!-- Main info -->
-    <div class="flex flex-col min-w-0 flex-1 gap-0.5">
-      <ActivateLink
-        v-if="rowLocation"
-        :to="rowLocation"
-        class="w-fit max-w-full text-sm font-medium text-foreground truncate leading-snug hover:underline"
-        :class="isMissing ? 'opacity-60' : ''"
-        @activate="handleRowClick"
+      <!-- Selection checkbox -->
+      <div
+        v-if="selectionMode"
+        data-testid="book-selection-checkbox"
+        class="h-5 w-5 rounded-xs shrink-0 flex items-center justify-center transition-colors"
+        :class="selected ? 'bg-primary' : 'border border-border bg-background'"
       >
-        {{ book.title ?? '-' }}
-      </ActivateLink>
-      <span v-else class="text-sm font-medium text-foreground truncate leading-snug" :class="isMissing ? 'opacity-60' : ''">{{
-        book.title ?? '-'
-      }}</span>
-      <button v-if="authorLine" class="w-fit max-w-full text-xs text-muted-foreground truncate hover:underline" @click.stop="openAuthorBrowse">
-        {{ authorLine }}
-      </button>
-      <!-- A narrow row shortens the magazine's name, never the date that tells its issues apart. -->
-      <span v-if="issueName" class="flex min-w-0 text-xs text-muted-foreground italic" data-testid="issue-line">
-        <span class="truncate">{{ book.seriesName }}</span>
-        <span class="max-w-3/4 shrink-0 overflow-hidden text-ellipsis whitespace-pre">{{ ` · ${issueName}` }}</span>
-      </span>
-      <span v-else-if="seriesLine" class="text-xs text-muted-foreground truncate italic">{{ seriesLine }}</span>
-      <span v-if="metaLine" class="text-xs text-muted-foreground truncate">{{ metaLine }}</span>
-      <div v-if="visibleTags.length > 0" class="flex items-center gap-1 flex-wrap">
-        <span v-for="tag in visibleTags" :key="tag" class="text-[11px] px-1.5 py-0 rounded-full bg-muted text-muted-foreground leading-5">{{
-          tag
-        }}</span>
+        <Check v-if="selected" class="text-primary-foreground" :size="12" />
       </div>
-      <!-- Reading progress -->
-      <div v-if="book.readingProgress != null && book.readingProgress > 0" class="mt-1">
-        <div class="h-1 w-24 rounded-full bg-muted overflow-hidden">
-          <div class="h-full rounded-full bg-primary/60 transition-all" :style="{ width: `${book.readingProgress}%` }" />
+
+      <!-- Cover -->
+      <BookCoverSurface
+        size="mini"
+        class="book-cover-surface--spine-fitted w-9 sm:w-16 rounded-xs shrink-0 overflow-hidden relative"
+        :disable-spine="isAudiobook"
+        :is-comic="isComic"
+        :class="isMissing ? 'opacity-50 grayscale' : ''"
+        :style="{ aspectRatio: coverAspectRatio }"
+      >
+        <BookCoverArtwork
+          :src="coverSrc"
+          :has-cover="book.hasCover"
+          :title="displayTitle"
+          :author-line="authorLine"
+          :is-audio="isAudiobook"
+          :seed="coverSeed"
+          :alt="displayTitle ?? ''"
+          backdrop-class="blur-md brightness-50"
+          :spine="!isAudiobook"
+          :is-comic="isComic"
+          :authors="book.authors"
+          :subtitle="book.subtitle"
+          :series-name="displaySeriesName"
+          :series-index="book.seriesIndex"
+          :genres="book.genres"
+        />
+      </BookCoverSurface>
+
+      <!-- Main info -->
+      <div class="flex flex-col min-w-0 flex-1 gap-0.5">
+        <div class="flex min-w-0 items-center gap-1.5">
+          <component
+            :is="readStatusIcon.icon"
+            v-if="readStatusIcon"
+            data-testid="book-list-row-read-status"
+            class="size-3.5 shrink-0"
+            :class="readStatusIcon.colorClass"
+            :aria-label="readStatusIcon.label"
+            role="img"
+          />
+          <ActivateLink
+            v-if="rowLocation"
+            :to="rowLocation"
+            class="w-fit max-w-full text-sm font-medium text-foreground truncate leading-snug hover:underline"
+            :class="isMissing ? 'opacity-60' : ''"
+            @activate="handleRowClick"
+          >
+            {{ displayTitle ?? '-' }}
+          </ActivateLink>
+          <span v-else class="text-sm font-medium text-foreground truncate leading-snug" :class="isMissing ? 'opacity-60' : ''">{{
+            displayTitle ?? '-'
+          }}</span>
+        </div>
+        <span v-if="compactMetaLine" data-testid="book-list-row-compact-meta" class="text-xs text-muted-foreground truncate sm:hidden">{{
+          compactMetaLine
+        }}</span>
+        <button
+          v-if="authorLine"
+          class="hidden sm:block w-fit max-w-full text-xs text-muted-foreground truncate hover:underline"
+          @click.stop="openAuthorBrowse"
+        >
+          {{ authorLine }}
+        </button>
+        <!-- A narrow row shortens the magazine's name, never the date that tells its issues apart. -->
+        <span v-if="issueName" class="hidden sm:flex min-w-0 text-xs text-muted-foreground italic" data-testid="issue-line">
+          <span class="truncate">{{ displaySeriesName }}</span>
+          <span class="max-w-3/4 shrink-0 overflow-hidden text-ellipsis whitespace-pre">{{ ` · ${issueName}` }}</span>
+        </span>
+        <span v-else-if="seriesLine" class="hidden sm:block text-xs text-muted-foreground truncate italic">{{ seriesLine }}</span>
+        <span v-if="metaLine" class="hidden sm:block text-xs text-muted-foreground truncate">{{ metaLine }}</span>
+        <div v-if="visibleTags.length > 0" class="hidden sm:flex items-center gap-1 flex-wrap">
+          <span v-for="tag in visibleTags" :key="tag" class="text-[11px] px-1.5 py-0 rounded-full bg-muted text-muted-foreground leading-5">{{
+            tag
+          }}</span>
+        </div>
+        <!-- Reading progress -->
+        <div v-if="book.readingProgress != null && book.readingProgress > 0" class="mt-1">
+          <div class="h-1 w-24 rounded-full bg-muted overflow-hidden">
+            <div class="h-full rounded-full bg-primary/60 transition-all" :style="{ width: `${book.readingProgress}%` }" />
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- Right badges + actions -->
-    <div v-if="!selectionMode" class="flex items-center gap-1.5 shrink-0" @click.stop @auxclick.stop>
-      <!-- Star rating -->
-      <div class="hidden sm:flex items-center">
-        <PersonalRatingStars :rating="localRating" :interactive="!isRatingLocked" :disabled="isSavingRating" :size="12" @rate="setRating" />
-      </div>
+      <!-- Right badges + actions -->
+      <div v-if="!selectionMode" class="flex items-center gap-1.5 shrink-0" @click.stop @auxclick.stop>
+        <!-- Star rating -->
+        <div class="hidden sm:flex items-center">
+          <PersonalRatingStars :rating="localRating" :interactive="!isRatingLocked" :disabled="isSavingRating" :size="12" @rate="setRating" />
+        </div>
 
-      <!-- Format badges -->
-      <div class="flex items-center gap-1">
-        <span
-          v-if="isMissing"
-          class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-amber-500/15 text-amber-600 dark:text-amber-400"
-        >
-          <TriangleAlert class="size-3 shrink-0" />
-          <span class="hidden sm:inline">{{ t('book.card.missing') }}</span>
-        </span>
-        <template v-if="!isMissing">
-          <Tooltip v-for="entry in formatEntries" :key="entry.key">
-            <TooltipTrigger as-child>
-              <button
-                class="inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-xs"
-                :class="formatButtonClasses(entry)"
-                :style="formatButtonStyle(entry)"
-                :aria-label="formatButtonTooltip(entry)"
-                @click="openFile(entry.files[0]!)"
-              >
-                <span aria-hidden="true">{{ formatKeyCode(entry.key) }}</span>
-                <Headphones v-if="entry.readAlong" class="size-2.5 shrink-0" :stroke-width="2.5" aria-hidden="true" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>{{ formatButtonTooltip(entry) }}</TooltipContent>
-          </Tooltip>
-        </template>
-      </div>
+        <!-- Format badges: hidden on phones, where nearly every row repeats the same format -->
+        <div class="flex items-center gap-1">
+          <span
+            v-if="isMissing"
+            class="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-amber-500/15 text-amber-600 dark:text-amber-400"
+          >
+            <TriangleAlert class="size-3 shrink-0" />
+            <span class="hidden sm:inline">{{ t('book.card.missing') }}</span>
+          </span>
+          <template v-if="!isMissing">
+            <Tooltip v-for="entry in formatEntries" :key="entry.key">
+              <TooltipTrigger as-child>
+                <button
+                  class="hidden sm:inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-xs"
+                  :class="formatButtonClasses(entry)"
+                  :style="formatButtonStyle(entry)"
+                  :aria-label="formatButtonTooltip(entry)"
+                  @click="openFile(entry.files[0]!)"
+                >
+                  <span aria-hidden="true">{{ formatKeyCode(entry.key) }}</span>
+                  <Headphones v-if="entry.readAlong" class="size-2.5 shrink-0" :stroke-width="2.5" aria-hidden="true" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{{ formatButtonTooltip(entry) }}</TooltipContent>
+            </Tooltip>
+          </template>
+        </div>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger as-child>
-          <button class="p-1 rounded-xs hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
-            <MoreHorizontal class="size-4" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger :disabled="!canRead" data-testid="book-menu-read">
-              <BookOpen class="size-4 mr-2" />
-              {{ t('book.actions.read') }}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuItem v-for="entry in readableEntries" :key="entry.key" @click="openEntry(entry)">
-                <span>{{ readEntryLabel(entry) }}</span>
-                <span v-if="entry.primary && readableEntries.length > 1" class="ml-auto pl-4 text-[10px] text-primary">{{
-                  t('book.file.primary')
-                }}</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem @click="peekPrimaryFile">
-                <Eye class="size-4 mr-2" />
-                {{ t('book.actions.peek') }}
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem @click="openQuickView">
-            <PanelRight class="size-4 mr-2" />
-            {{ t('book.actions.quickView') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="openBookDetails">
-            <BookText class="size-4 mr-2" />
-            {{ t('book.actions.bookDetails') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="openBookDetailsInNewTab">
-            <ExternalLink class="size-4 mr-2" />
-            {{ t('common.openInNewTab') }}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuSub v-if="offersMove">
-            <DropdownMenuSubTrigger data-testid="book-menu-organize">
-              <FolderCog class="size-4 mr-2" />
-              {{ t('book.actions.organize') }}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuItem @click="handleAddToCollection">
-                <FolderPlus class="size-4 mr-2" />
-                {{ t('book.actions.addToCollection') }}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                :disabled="isReadOnlyLibrary(book?.libraryId)"
-                :title="isReadOnlyLibrary(book?.libraryId) ? t('library.readOnly.reason') : undefined"
-                @click="handleMoveToLibrary"
-              >
-                <FolderInput class="size-4 mr-2" />
-                {{ t('book.move.action') }}
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem v-else @click="handleAddToCollection">
-            <FolderPlus class="size-4 mr-2" />
-            {{ t('book.actions.addToCollection') }}
-          </DropdownMenuItem>
-          <DropdownMenuSub v-if="canEditMetadata">
-            <DropdownMenuSubTrigger data-testid="book-menu-metadata">
-              <Pencil class="size-4 mr-2" />
-              {{ t('book.actions.metadata') }}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuItem @click="openEditMetadata">
+        <DropdownMenu v-model:open="menuOpen">
+          <DropdownMenuTrigger as-child>
+            <button
+              data-testid="book-list-row-menu"
+              class="-my-2 -mr-1 flex size-11 items-center justify-center rounded-xs hover:bg-muted transition-colors text-muted-foreground hover:text-foreground sm:m-0 sm:size-auto sm:p-1"
+              :aria-label="menuLabel"
+            >
+              <MoreHorizontal class="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger :disabled="!canRead" data-testid="book-menu-read">
+                <BookOpen class="size-4 mr-2" />
+                {{ t('book.actions.read') }}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem v-for="entry in readableEntries" :key="entry.key" @click="openEntry(entry)">
+                  <span>{{ readEntryLabel(entry) }}</span>
+                  <span v-if="entry.primary && readableEntries.length > 1" class="ml-auto pl-4 text-[10px] text-primary">{{
+                    t('book.file.primary')
+                  }}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem @click="peekPrimaryFile">
+                  <Eye class="size-4 mr-2" />
+                  {{ t('book.actions.peek') }}
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem @click="openQuickView">
+              <PanelRight class="size-4 mr-2" />
+              {{ t('book.actions.quickView') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="openBookDetails">
+              <BookText class="size-4 mr-2" />
+              {{ t('book.actions.bookDetails') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="openBookDetailsInNewTab">
+              <ExternalLink class="size-4 mr-2" />
+              {{ t('common.openInNewTab') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem data-testid="book-list-row-toggle-read" @click="handleToggleRead">
+              <component :is="toggleReadIcon" class="size-4 mr-2" />
+              {{ toggleReadLabel }}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuSub v-if="offersMove">
+              <DropdownMenuSubTrigger data-testid="book-menu-organize">
+                <FolderCog class="size-4 mr-2" />
+                {{ t('book.actions.organize') }}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem @click="handleAddToCollection">
+                  <FolderPlus class="size-4 mr-2" />
+                  {{ t('book.actions.addToCollection') }}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  :disabled="isReadOnlyLibrary(book?.libraryId)"
+                  :title="isReadOnlyLibrary(book?.libraryId) ? t('library.readOnly.reason') : undefined"
+                  @click="handleMoveToLibrary"
+                >
+                  <FolderInput class="size-4 mr-2" />
+                  {{ t('book.move.action') }}
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem v-else @click="handleAddToCollection">
+              <FolderPlus class="size-4 mr-2" />
+              {{ t('book.actions.addToCollection') }}
+            </DropdownMenuItem>
+            <DropdownMenuSub v-if="canEditMetadata">
+              <DropdownMenuSubTrigger data-testid="book-menu-metadata">
                 <Pencil class="size-4 mr-2" />
-                {{ t('book.actions.editMetadata') }}
-              </DropdownMenuItem>
-              <DropdownMenuItem :disabled="refreshing" @click="handleRefreshMetadata">
-                <Loader2 v-if="refreshing" class="size-4 mr-2 animate-spin" />
-                <RefreshCw v-else class="size-4 mr-2" />
-                {{ t('book.actions.refreshMetadata') }}
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <BookCreateMenuItems :book="book" />
-          <DropdownMenuItem v-if="hasPermission('email_send')" @click="openSendDialog">
-            <Send class="size-4 mr-2" />
-            {{ t('book.actions.sendViaEmail') }}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator v-if="canDeleteBook" />
-          <DropdownMenuItem v-if="canDeleteBook" class="text-destructive focus:text-destructive" @click="handleDeleteBook">
-            <Trash2 class="size-4 mr-2" />
-            {{ t('common.delete') }}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+                {{ t('book.actions.metadata') }}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem @click="openEditMetadata">
+                  <Pencil class="size-4 mr-2" />
+                  {{ t('book.actions.editMetadata') }}
+                </DropdownMenuItem>
+                <DropdownMenuItem :disabled="refreshing" @click="handleRefreshMetadata">
+                  <Loader2 v-if="refreshing" class="size-4 mr-2 animate-spin" />
+                  <RefreshCw v-else class="size-4 mr-2" />
+                  {{ t('book.actions.refreshMetadata') }}
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <BookCreateMenuItems :book="book" />
+            <DropdownMenuItem v-if="hasPermission('email_send')" @click="openSendDialog">
+              <Send class="size-4 mr-2" />
+              {{ t('book.actions.sendViaEmail') }}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator v-if="canDeleteBook" />
+            <DropdownMenuItem v-if="canDeleteBook" class="text-destructive focus:text-destructive" @click="handleDeleteBook">
+              <Trash2 class="size-4 mr-2" />
+              {{ t('common.delete') }}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
   </div>
 
@@ -617,7 +767,7 @@ function handleRowAuxClick(event: MouseEvent) {
     :selection-payload="{ bookIds: [book.id] }"
     :selected-count="1"
     :book-files="book.files"
-    :book-title="book.title ?? undefined"
+    :book-title="displayTitle ?? undefined"
     :book-authors="authorLine ?? undefined"
     @update:open="showSendDialog = $event"
   />

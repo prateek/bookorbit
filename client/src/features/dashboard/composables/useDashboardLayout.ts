@@ -45,6 +45,8 @@ export function useDashboardLayout(grid: Ref<WidgetGrid>, arranging: Ref<boolean
     const needed = shelvesChosen.value ? 1 : DEFAULT_SHELF_BOOKS
     if (type === SCROLLER_TYPE.CONTINUE_READING) return openBooks.value.reading >= needed
     if (type === SCROLLER_TYPE.CONTINUE_LISTENING) return openBooks.value.listening >= needed
+    // Up Next follows a finished book, so on the default page it waits until the reader has read at all.
+    if (type === SCROLLER_TYPE.UP_NEXT_IN_SERIES) return shelvesChosen.value || !waiting.value.has(WIDGET_TYPE.READING_STREAK)
     return true
   }
 

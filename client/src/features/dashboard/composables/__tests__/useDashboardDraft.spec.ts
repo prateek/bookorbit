@@ -141,7 +141,7 @@ describe('useDashboardDraft', () => {
       'card-pick-for-me',
       'card-reading-streak',
       'card-your-authors',
-      'shelf-3',
+      'shelf-4',
       'card-your-week',
     ])
 
@@ -158,7 +158,7 @@ describe('useDashboardDraft', () => {
     draft.reset((layout) => (layout === 'two-columns' ? 2 : 1))
 
     expect(draft.options.value.shelfLayout).toBe('two-columns')
-    expect(keys(draft).slice(6, 8)).toEqual(['shelf-3', 'shelf-2'])
+    expect(keys(draft).slice(6, 8)).toEqual(['shelf-4', 'shelf-1'])
   })
 
   it('saves a change made after a reset', async () => {

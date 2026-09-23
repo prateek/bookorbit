@@ -67,8 +67,11 @@ import { toast } from 'vue-sonner'
 import { bookSeriesKind, seriesLocation } from '@/features/series/lib/series-location'
 import { seriesNameWithPosition, seriesPositionToken } from '@/features/series/lib/series-unit-label'
 import { useOpenInNewTab } from '@/composables/useOpenInNewTab'
-import { useLongPress } from '../composables/useLongPress'
 import { regenerateCover } from '../api/regenerate-cover'
+import { useGridCardLabels } from '../composables/useGridCardLabels'
+import { useTouchRowGestures, type LongPressSource } from '../composables/useTouchRowGestures'
+import { bookCoverSeed } from '../lib/cover-seed'
+import { decodeHtmlEntities } from '../lib/display-text'
 
 const { t } = useI18n()
 
@@ -108,6 +111,9 @@ const emit = defineEmits<{
   'status-change': [status: UserBookStatus]
 }>()
 
+const displayTitle = computed(() => decodeHtmlEntities(props.book.title) ?? null)
+const displaySeriesName = computed(() => decodeHtmlEntities(props.book.seriesName?.trim()) || null)
+const coverSeed = computed(() => bookCoverSeed(props.book))
 const authorLine = computed(() => props.book.authors.join(', ') || null)
 const authorQuery = computed(() => props.book.authors[0] ?? null)
 
@@ -200,14 +206,12 @@ function openSendDialog() {
   showSendDialog.value = true
 }
 
+const { cardOverlays: chosenOverlays, formatBadgeStyle, bookCoverDisplayMode } = useDisplaySettings()
 const {
-  cardOverlays: chosenOverlays,
-  formatBadgeStyle,
-  bookCoverDisplayMode,
-  gridCardPrimaryLabel,
-  gridCardSecondaryLabel,
-  cardInfoMode,
-} = useDisplaySettings()
+  effectiveCardInfoMode: cardInfoMode,
+  effectivePrimaryLabel: gridCardPrimaryLabel,
+  effectiveSecondaryLabel: gridCardSecondaryLabel,
+} = useGridCardLabels()
 const cardOverlays = computed(() => (props.quiet ? chosenOverlays.value.filter((overlay) => overlay === 'progress-bar') : chosenOverlays.value))
 const injectedCoverAspectRatio = inject(COVER_ASPECT_RATIO_KEY, ref(DEFAULT_COVER_ASPECT_RATIO))
 const effectiveCoverAspectRatio = computed<CoverAspectRatio>(
@@ -236,7 +240,7 @@ const seriesPositionLabel = computed(() => {
 })
 /** Other editions this viewer can see stand behind the card; the pill says how many in all. */
 const editionCount = computed(() => cardEditionCount(props.book))
-const menuLabel = computed(() => t('book.card.moreActions', { title: props.book.title?.trim() || t('book.untitled') }))
+const menuLabel = computed(() => t('book.card.moreActions', { title: displayTitle.value?.trim() || t('book.untitled') }))
 const showEditionsPill = computed(() => !props.quiet && editionCount.value > 0 && !props.selectionMode && !isMissing.value)
 
 const ratingColor = computed(() => {
@@ -352,6 +356,7 @@ function openLabelTarget(field: GridCardLabelField) {
 }
 
 function handleLabelClick(field: GridCardLabelField, event: MouseEvent) {
+  if (consumeSuppressedClick()) return
   if (props.selectionMode) {
     emit('select', event)
     return
@@ -365,11 +370,6 @@ function handlePrimaryLabelClick(event: MouseEvent) {
 
 function handleSecondaryLabelClick(event: MouseEvent) {
   handleLabelClick(gridCardSecondaryLabel.value, event)
-}
-
-function revealTouchOverlay() {
-  if (props.selectionMode) return
-  showMobileOverlay.value = true
 }
 
 function handleCoverPointerEnter(event: PointerEvent) {
@@ -389,24 +389,15 @@ function handleCoverFocusOut(event: FocusEvent) {
     event.currentTarget instanceof HTMLElement && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
 }
 
-/** Touch has no hover, so holding a card reveals the panel that hovering shows. */
-const {
-  onPointerDown: handleCoverPointerDown,
-  onPointerMove: handleCoverPointerMove,
-  onPointerUp: handleCoverPointerUp,
-  onPointerCancel: handleCoverPointerCancel,
-  consumeClick: consumeLongPressClick,
-} = useLongPress(revealTouchOverlay)
-
 /** A click on the card opens the book's details; reading has its own button in the hover dock. */
 function handleCardClick(event: MouseEvent) {
+  if (consumeSuppressedClick()) return
   const target = event.target
   if (target instanceof Element && target.closest('button')) return
   if (props.selectionMode) {
     emit('select', event)
     return
   }
-  if (consumeLongPressClick()) return
   if (showMobileOverlay.value) {
     showMobileOverlay.value = false
     return
@@ -426,11 +417,12 @@ function handleCardAuxClick(event: MouseEvent) {
   openInNewTabIfRequested(event, detailsLocation.value)
 }
 
-/** The browser's own menu is what offers "Open link in new tab", so it stays on links and is suppressed elsewhere on the card. */
+/** The browser's own menu is what offers "Open link in new tab", so a right-click keeps it on links and opens the card's menu elsewhere. */
 function handleContextMenu(event: MouseEvent) {
   const target = event.target
-  if (target instanceof Element && target.closest('a[href]')) return
-  event.preventDefault()
+  const fromTouch = 'pointerType' in event && event.pointerType === 'touch'
+  if (!fromTouch && target instanceof Element && target.closest('a[href]')) return
+  handleGestureContextMenu(event)
 }
 
 function handleClickOutside(event: MouseEvent) {
@@ -451,6 +443,36 @@ onUnmounted(() => {
 function openQuickView() {
   emit('action', 'quick-view')
 }
+
+const menuOpen = ref(false)
+
+function handleLongPress(source: LongPressSource) {
+  if (props.selectionMode) {
+    if (source === 'touch') emit('select', new MouseEvent('click', { shiftKey: true }))
+    return
+  }
+  if (showBelowCoverLabelArea.value) {
+    showMobileOverlay.value = false
+    menuOpen.value = true
+    return
+  }
+  // Touch has no hover, so without a label row holding a card reveals the panel that hovering shows.
+  if (source === 'touch') {
+    showMobileOverlay.value = true
+    return
+  }
+  dockMenuOpen.value = true
+  menuOpen.value = true
+}
+
+const {
+  handlePointerDown,
+  handlePointerMove,
+  handlePointerUp,
+  handlePointerCancel,
+  handleContextMenu: handleGestureContextMenu,
+  consumeSuppressedClick,
+} = useTouchRowGestures({ onLongPress: handleLongPress })
 
 function openAuthorBrowse() {
   if (!authorQuery.value) return
@@ -527,6 +549,9 @@ function handleExportAll() {
 const { setStatus } = useBookStatus()
 
 const localReadStatus = ref<ReadStatus | null>(props.book.readStatus?.status ?? null)
+const isRead = computed(() => localReadStatus.value === 'read')
+const toggleReadLabel = computed(() => (isRead.value ? t('book.actions.markAsUnread') : t('book.actions.markAsRead')))
+const toggleReadIcon = computed(() => (isRead.value ? STATUS_ICONS.unread : STATUS_ICONS.read))
 watch(
   () => props.book.readStatus?.status,
   (val) => {
@@ -541,7 +566,10 @@ async function handleSetStatus(status: ReadStatus) {
   const prev = localReadStatus.value
   localReadStatus.value = status
   try {
-    emit('status-change', await setStatus(props.book.id, status))
+    const readStatus = await setStatus(props.book.id, status)
+    emit('status-change', readStatus)
+    // Grid cards are virtualized; patching the host list keeps the new state when this card remounts.
+    if (readStatus?.status) emit('update:book', { ...props.book, readStatus })
   } catch {
     localReadStatus.value = prev
   }
@@ -582,12 +610,16 @@ function handleDockPrimary(event: MouseEvent) {
   else openBookDetails()
 }
 
+function handleToggleRead() {
+  void handleSetStatus(isRead.value ? 'unread' : 'read')
+}
+
 function resolveBookLabel(field: GridCardLabelField): string | null {
   if (field === 'hidden') return null
-  if (field === 'book-title') return props.book.title?.trim() || null
-  if (field === 'series-title') return props.book.seriesName?.trim() || null
+  if (field === 'book-title') return displayTitle.value?.trim() || null
+  if (field === 'series-title') return displaySeriesName.value
   if (field === 'series-title-position') {
-    const name = props.book.seriesName?.trim()
+    const name = displaySeriesName.value
     if (!name) return null
     return seriesNameWithPosition(t, name, props.book.seriesIndex, props.book.seriesUnit, props.book.seriesVolumeIndex)
   }
@@ -611,23 +643,23 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
 <template>
   <div
     ref="root"
-    class="flex flex-col @container touch-manipulation cursor-pointer"
+    class="flex flex-col @container touch-manipulation cursor-pointer [-webkit-touch-callout:none] [@media(pointer:coarse)]:select-none"
     :class="selectionMode ? 'select-none' : ''"
     @click="handleCardClick"
     @auxclick="handleCardAuxClick"
+    @pointerdown="handlePointerDown"
+    @pointermove="handlePointerMove"
+    @pointerup="handlePointerUp"
+    @pointercancel="handlePointerCancel"
     @contextmenu="handleContextMenu"
   >
     <!-- Cover -->
     <div
-      class="group [-webkit-touch-callout:none]"
+      class="group"
       @pointerenter="handleCoverPointerEnter"
       @pointerleave="handleCoverPointerLeave"
       @focusin="handleCoverFocusIn"
       @focusout="handleCoverFocusOut"
-      @pointerdown="handleCoverPointerDown"
-      @pointermove="handleCoverPointerMove"
-      @pointerup="handleCoverPointerUp"
-      @pointercancel="handleCoverPointerCancel"
     >
       <BookCoverSurface
         class="book-cover-surface--spine-fitted relative w-full rounded-sm overflow-hidden transition-[box-shadow,transform,ring] duration-150 will-change-transform"
@@ -643,11 +675,11 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
         <BookCoverArtwork
           :src="coverSrc"
           :has-cover="book.hasCover"
-          :title="book.title"
+          :title="displayTitle"
           :author-line="authorLine"
           :is-audio="isAudiobook"
-          :seed="book.title ?? String(book.id)"
-          :alt="book.title ?? ''"
+          :seed="coverSeed"
+          :alt="displayTitle ?? ''"
           :frame-aspect-ratio="effectiveCoverAspectRatio"
           :image-class="isMissing ? 'brightness-50' : ''"
           :hover-blur="showHoverBlur"
@@ -655,7 +687,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
           :is-comic="isComic"
           :authors="book.authors"
           :subtitle="book.subtitle"
-          :series-name="book.seriesName"
+          :series-name="displaySeriesName"
           :series-index="book.seriesIndex"
           :genres="book.genres"
           @load="handleArtworkLoad"
@@ -759,7 +791,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
           <button
             v-if="selectionMode"
             type="button"
-            :aria-label="t('book.card.selectBook', { title: book.title ?? t('book.untitled') })"
+            :aria-label="t('book.card.selectBook', { title: displayTitle ?? t('book.untitled') })"
             :aria-pressed="selected === true"
             class="absolute inset-0 z-30 rounded-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
             :class="selected ? 'bg-primary/20 ring-2 ring-inset ring-primary' : ''"
@@ -805,7 +837,8 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
               :own-keys="ownFormatKeys"
               :linked="book.linked"
               :show-formats="showPanelFormats"
-              :title="showHoverTitle ? (book.title ?? '-') : null"
+              :title="showHoverTitle ? (displayTitle ?? '-') : null"
+              v-model:menu-open="menuOpen"
               :author="authorLine"
               :show-menu="!showBelowCoverLabelArea"
               :menu-label="menuLabel"
@@ -873,6 +906,10 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
                     {{ t('common.openInNewTab') }}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem data-testid="grid-card-toggle-read" @click="handleToggleRead">
+                    <component :is="toggleReadIcon" class="size-4 mr-2" />
+                    {{ toggleReadLabel }}
+                  </DropdownMenuItem>
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger>
                       <component
@@ -968,10 +1005,10 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
           @activate="handlePrimaryLabelClick"
         />
         <div v-else class="flex-1" />
-        <DropdownMenu>
+        <DropdownMenu v-model:open="menuOpen">
           <DropdownMenuTrigger as-child>
             <button
-              class="shrink-0 p-0.5 rounded-xs text-muted-foreground hover:text-foreground transition-colors"
+              class="relative shrink-0 p-0.5 rounded-xs text-muted-foreground hover:text-foreground transition-colors after:absolute after:-inset-3.5 after:content-['']"
               data-testid="grid-card-kebab"
               :aria-label="menuLabel"
             >
@@ -1036,6 +1073,10 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
               {{ t('common.openInNewTab') }}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
+            <DropdownMenuItem data-testid="grid-card-toggle-read" @click="handleToggleRead">
+              <component :is="toggleReadIcon" class="size-4 mr-2" />
+              {{ toggleReadLabel }}
+            </DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <component :is="STATUS_ICONS[localReadStatus ?? 'unread']" class="size-4 mr-2" :class="STATUS_COLORS[localReadStatus ?? 'unread']" />
@@ -1125,7 +1166,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
     :selection-payload="{ bookIds: [book.id] }"
     :selected-count="1"
     :book-files="book.files"
-    :book-title="book.title ?? undefined"
+    :book-title="displayTitle ?? undefined"
     :book-authors="authorLine ?? undefined"
     @update:open="showSendDialog = $event"
   />

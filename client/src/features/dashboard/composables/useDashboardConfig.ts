@@ -29,13 +29,15 @@ interface LoadedDashboardConfig extends StoredDashboardConfig {
   chosen: boolean
 }
 
+// Only reaches users with no saved layout. Up Next leads because a finished book drops out of
+// Continue Reading, and for series readers the next entry is what they came back for.
 export const DEFAULT_SCROLLERS: readonly ScrollerConfig[] = [
-  { id: '3', type: 'random', label: 'Discover Something New', enabled: true, order: 1, limit: 20, rows: 1 },
-  { id: '2', type: 'recently-added', label: 'Recently Added', enabled: true, order: 2, limit: 20, rows: 1 },
-  { id: '1', type: 'continue-reading', label: 'Continue Reading', enabled: true, order: 3, limit: 20, rows: 1 },
-  { id: '5', type: 'continue-listening', label: 'Continue Listening', enabled: true, order: 4, limit: 20, rows: 1 },
-  { id: '6', type: 'want-to-read', label: 'Want to Read', enabled: false, order: 5, limit: 20, rows: 1 },
-  { id: '4', type: 'up-next-in-series', label: 'Up Next in Series', enabled: false, order: 6, limit: 20, rows: 1 },
+  { id: '4', type: 'up-next-in-series', label: 'Up Next in Series', enabled: true, order: 1, limit: 20, rows: 1 },
+  { id: '1', type: 'continue-reading', label: 'Continue Reading', enabled: true, order: 2, limit: 20, rows: 1 },
+  { id: '2', type: 'recently-added', label: 'Recently Added', enabled: true, order: 3, limit: 20, rows: 1 },
+  { id: '3', type: 'random', label: 'Discover Something New', enabled: true, order: 4, limit: 20, rows: 1 },
+  { id: '5', type: 'continue-listening', label: 'Continue Listening', enabled: true, order: 5, limit: 20, rows: 1 },
+  { id: '6', type: 'want-to-read', label: 'Want to Read', enabled: false, order: 6, limit: 20, rows: 1 },
 ]
 
 // Persisted-only. Shelf headings and the type selector resolve their text from the active

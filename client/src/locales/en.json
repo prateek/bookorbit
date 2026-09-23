@@ -7395,7 +7395,10 @@
       "storyGuide": "Story Guide…",
       "readAloud": "Read-Aloud…",
       "buildStoryGuide": "Build Story Guide…",
-      "createReadAloud": "Create Read-Aloud…"
+      "createReadAloud": "Create Read-Aloud…",
+      "markAsRead": "Mark as read",
+      "markAsUnread": "Mark as unread",
+      "readStatusUpdateFailed": "Could not update the read status"
     },
     "generation": {
       "readAloudTitle": "Create read-alouds",
@@ -13309,7 +13312,11 @@
       "fieldPlaceholderArray": "Comma-separated (leave blank to clear)",
       "deleteConfirm": "{count, plural, =0 {Delete # book?} one {Delete # book?} other {Delete # books?}}",
       "typeDelete": "Type DELETE",
-      "exportStoryGuides": "Export story guides"
+      "exportStoryGuides": "Export story guides",
+      "typeDeleteToConfirm": "Type DELETE to confirm. This cannot be undone.",
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
+      "selectedCount": "{count} selected"
     },
     "viewHeader": {
       "select": "Select",
@@ -13628,6 +13635,7 @@
       "seeAll": "See all",
       "showLess": "Show less",
       "newIssues": "{count, plural, one {# new issue} other {# new issues}}",
+      "newInSeries": "{count} new",
       "empty": {
         "continueReading": "No books in progress yet. Start reading one to see it here.",
         "continueListening": "No audiobooks in progress yet. Start listening to one to see it here.",

@@ -117,6 +117,20 @@ function handleBookAction(book: BookCard, action: BookActionType) {
   }
 }
 
+// A recently added card can stand for several new entries of one series; the cover alone does not
+// say so, so the count sits under it on every screen. An issue stack carries its own count.
+function newEntryCount(book: BookCard): number {
+  return stacks.value.has(book.id) ? 0 : (book.collapsedSeries?.bookCount ?? 0)
+}
+
+// Bands align cards at the bottom, so the count line is reserved on every card of a shelf that
+// shows one; otherwise folded covers sit a line higher than their neighbours.
+const reservesNewCountLine = computed(() => books.value.some((book) => newEntryCount(book) > 1))
+
+function newCountVisibilityClass(book: BookCard): string {
+  return newEntryCount(book) > 1 ? '' : 'invisible'
+}
+
 /** Every cover of a shelf takes the same frame, so the row keeps one height; audiobooks keep theirs square. */
 const coverAspectRatio = computed<CoverAspectRatio>(() => (coverShapeOf(props.type) === 'square' ? '1/1' : '2/3'))
 /** The widest shelf shows sixteen covers across, the narrowest three. */
@@ -236,11 +250,20 @@ const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
               <BookCoverCard
                 v-else
                 quiet
+                :show-label="true"
                 :book="book"
                 :cover-aspect-ratio="coverAspectRatio"
                 :media-kind="shelfMediaKind"
                 @action="handleBookAction(book, $event)"
               />
+              <p
+                v-if="reservesNewCountLine"
+                class="mt-1 h-4 truncate text-[11px] font-semibold leading-4 text-primary"
+                :class="newCountVisibilityClass(book)"
+                data-testid="shelf-card-new-count"
+              >
+                <template v-if="newEntryCount(book) > 1">{{ t('dashboard.scroller.newInSeries', { count: newEntryCount(book) }) }}</template>
+              </p>
             </div>
           </div>
         </div>

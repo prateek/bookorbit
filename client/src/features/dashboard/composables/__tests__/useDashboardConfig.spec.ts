@@ -200,12 +200,12 @@ describe('useDashboardConfig', () => {
     expect(scrollers.value).toEqual(DEFAULT_SCROLLERS)
     expect(scrollers.value).not.toBe(DEFAULT_SCROLLERS)
     expect(DEFAULT_SCROLLERS.map((scroller) => [scroller.type, scroller.label, scroller.enabled, scroller.order])).toEqual([
-      ['random', 'Discover Something New', true, 1],
-      ['recently-added', 'Recently Added', true, 2],
-      ['continue-reading', 'Continue Reading', true, 3],
-      ['continue-listening', 'Continue Listening', true, 4],
-      ['want-to-read', 'Want to Read', false, 5],
-      ['up-next-in-series', 'Up Next in Series', false, 6],
+      ['up-next-in-series', 'Up Next in Series', true, 1],
+      ['continue-reading', 'Continue Reading', true, 2],
+      ['recently-added', 'Recently Added', true, 3],
+      ['random', 'Discover Something New', true, 4],
+      ['continue-listening', 'Continue Listening', true, 5],
+      ['want-to-read', 'Want to Read', false, 6],
     ])
 
     addScroller('smart-scope')
