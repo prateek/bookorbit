@@ -59,9 +59,11 @@ export function fetchBookProgress(bookId: number): Promise<FlatReadingProgress[]
   return fetchProgress(`bookId=${bookId}`)
 }
 
-export function saveReadingProgress(write: ReadingProgressWrite): Promise<Response> {
+/** `keepalive` lets the write outlive the page, for one made as the page is hidden or closed. */
+export function saveReadingProgress(write: ReadingProgressWrite, { keepalive = false }: { keepalive?: boolean } = {}): Promise<Response> {
   return api('/api/v1/reading-progress', {
     method: 'PUT',
+    ...(keepalive ? { keepalive: true } : {}),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ writes: [write] }),
   })

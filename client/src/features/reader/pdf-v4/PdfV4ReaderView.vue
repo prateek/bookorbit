@@ -16,6 +16,7 @@ import { api } from '@/lib/api'
 import { useReaderProgress } from '../shared/composables/useReaderProgress'
 import { useReadingSession } from '../shared/composables/useReadingSession'
 import { useReaderSettings } from '../shared/composables/useReaderSettings'
+import { useReaderBack } from '../shared/composables/useReaderBack'
 import PdfReaderContent from './components/PdfReaderContent.vue'
 import NextIssueCard from '../cbz/components/NextIssueCard.vue'
 import { useNextIssue } from './composables/useNextIssue'
@@ -155,8 +156,10 @@ async function handleStartReading() {
   onActivity()
 }
 
+const { goBack } = useReaderBack(props.bookId, () => null)
+
 function handleBack() {
-  router.back()
+  goBack()
 }
 
 // Each load mounts a new viewer, which starts its own engine and opens the file once; the
