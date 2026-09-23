@@ -58,6 +58,13 @@ export class DashboardWidgetService extends DashboardWidgetSource {
     super(libraryService, readingAttemptEvents, coverStore);
   }
 
+  override onModuleInit(): void {
+    super.onModuleInit();
+    this.libraryService.onBookCountingChanged((userIds) => {
+      for (const userId of userIds) this.clearCacheForUser(userId);
+    });
+  }
+
   async getReadingGoal(user: RequestUser): Promise<ReadingGoalWidgetData> {
     const settings = user.settings as UserSettings | undefined;
     const goalBooks = settings?.dashboardConfig?.readingGoal ?? null;

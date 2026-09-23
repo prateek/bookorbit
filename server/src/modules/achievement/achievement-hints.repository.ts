@@ -5,6 +5,7 @@ import type { ContentFilterRules, ReadStatus } from '@bookorbit/types';
 
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
 import { DB } from '../../db';
+import { countBookUnitsSql } from '../../common/utils/book-count-sql.utils';
 import { workKeySql } from '../../db/book-work-key';
 import * as schema from '../../db/schema';
 import { finishedSince, readingDaySince, type AchievementCutoff } from './achievement-cutoff';
@@ -15,6 +16,7 @@ import {
   bookFiles,
   bookMetadata,
   books,
+  libraries,
   readingProgress,
   readingSessions,
   userBookRatings,
@@ -289,12 +291,15 @@ export class AchievementHintsRepository {
    * authors of the user's finished books.
    */
   async findAuthorToDeepen(scope: HintScope, cutoff: AchievementCutoff | null, target: number): Promise<HintAuthor | null> {
-    const finishedWorks = sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)})::int`;
+    const finishedWorks = countBookUnitsSql(workKeySql(userBookStatus.bookId));
     const finishedByAuthor = this.db.$with('finished_by_author').as(
       this.db
         .select({ authorId: bookAuthors.authorId, finished: finishedWorks.as('finished') })
         .from(userBookStatus)
         .innerJoin(bookAuthors, eq(bookAuthors.bookId, userBookStatus.bookId))
+        .innerJoin(books, eq(books.id, userBookStatus.bookId))
+        .innerJoin(libraries, eq(libraries.id, books.libraryId))
+        .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
         .where(
           and(eq(userBookStatus.userId, scope.userId), eq(userBookStatus.status, 'read'), finishedSince(cutoff, scope.userId, userBookStatus.bookId)),
         )

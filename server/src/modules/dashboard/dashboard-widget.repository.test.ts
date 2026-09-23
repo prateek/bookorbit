@@ -22,7 +22,7 @@ function render(fragment: unknown) {
 }
 
 /** Linked editions of one book are one work, so read-book totals count work keys rather than status rows. */
-const READ_WORKS = `count(distinct coalesce('g' || (SELECT bl.group_id FROM book_links bl WHERE bl.book_id = "user_book_status"."book_id"), 'b' || "user_book_status"."book_id"))::int`;
+const READ_WORKS = `count(distinct case when "libraries"."count_series_as_one_book" and "book_metadata"."series_id" is not null then 's' || "book_metadata"."series_id" else (coalesce('g' || (SELECT bl.group_id FROM book_links bl WHERE bl.book_id = "user_book_status"."book_id"), 'b' || "user_book_status"."book_id"))::text end)::int`;
 
 function selectedField(db: { select: ReturnType<typeof vi.fn> }, call: number, field: string) {
   return render((db.select.mock.calls[call]![0] as Record<string, unknown>)[field]).sql.replace(/\s+/g, ' ');

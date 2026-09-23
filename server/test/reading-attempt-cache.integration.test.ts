@@ -91,7 +91,7 @@ describe('Reading attempt cache integration', () => {
         },
         { provide: ReadingAttemptRepository, useValue: fake.repo },
         { provide: DashboardWidgetRepository, useValue: { countCompletedBooks, getCurrentlyReadingBooks: vi.fn().mockResolvedValue({ books: [] }) } },
-        { provide: LibraryService, useValue: { findAccessibleLibraryIds: vi.fn().mockResolvedValue([1, 2]) } },
+        { provide: LibraryService, useValue: { findAccessibleLibraryIds: vi.fn().mockResolvedValue([1, 2]), onBookCountingChanged: vi.fn() } },
         { provide: BookCoverStore, useValue: { versionsFor: vi.fn().mockResolvedValue(new Map()) } },
         { provide: LibraryScopeService, useValue: { visibleIdsOrAll: vi.fn().mockResolvedValue([1, 2]) } },
       ],

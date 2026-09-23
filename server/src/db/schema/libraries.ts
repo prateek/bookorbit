@@ -48,6 +48,8 @@ export const libraries = pgTable(
     // Reading progress thresholds
     readingThreshold: doublePrecision('reading_threshold').notNull().default(0.25),
     markAsFinishedPercentComplete: doublePrecision('mark_as_finished_percent_complete').notNull().default(98),
+    /** Reading goals, statistics and achievements count every finished book of one series as a single book. */
+    countSeriesAsOneBook: boolean('count_series_as_one_book').notNull().default(false),
 
     readOnly: boolean('read_only').notNull().default(false),
 

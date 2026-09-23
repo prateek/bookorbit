@@ -3,6 +3,7 @@ import { and, asc, count, countDistinct, desc, eq, gt, gte, inArray, isNotNull, 
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { ReadingAttemptOutcome } from '@bookorbit/types';
 
+import { countBookUnitsSql } from '../../common/utils/book-count-sql.utils';
 import { addDateKeyDays } from '../../common/utils/reading-daily-stats.utils';
 import { resolveTimeZone, toDateKeyInTimeZone, toTimeZoneStartOfDay } from '../../common/utils/timezone.utils';
 import { DB } from '../../db';
@@ -24,6 +25,7 @@ import {
   bookMetadata,
   bookGenres,
   bookAuthors,
+  libraries,
   userReadingDailyStats,
   userLibraryAccess,
   koreaderDeviceProgress,
@@ -294,8 +296,11 @@ export class AchievementRepository {
 
   async countFinishedBooks(userId: number, cutoff: AchievementCutoff | null): Promise<number> {
     const [{ value }] = await this.db
-      .select({ value: countDistinct(workKeySql(userBookStatus.bookId)) })
+      .select({ value: countBookUnitsSql(workKeySql(userBookStatus.bookId)) })
       .from(userBookStatus)
+      .innerJoin(books, eq(books.id, userBookStatus.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(and(eq(userBookStatus.userId, userId), eq(userBookStatus.status, 'read'), finishedSince(cutoff, userId, userBookStatus.bookId)));
     return value;
   }
@@ -430,11 +435,14 @@ export class AchievementRepository {
   }
 
   async maxBooksPerAuthor(userId: number, cutoff: AchievementCutoff | null): Promise<number> {
-    const works = countDistinct(workKeySql(userBookStatus.bookId));
+    const works = countBookUnitsSql(workKeySql(userBookStatus.bookId));
     const rows = await this.db
       .select({ cnt: works })
       .from(userBookStatus)
       .innerJoin(bookAuthors, eq(userBookStatus.bookId, bookAuthors.bookId))
+      .innerJoin(books, eq(books.id, userBookStatus.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(and(eq(userBookStatus.userId, userId), eq(userBookStatus.status, 'read'), finishedSince(cutoff, userId, userBookStatus.bookId)))
       .groupBy(bookAuthors.authorId)
       .orderBy(desc(works))
@@ -525,8 +533,11 @@ export class AchievementRepository {
 
   async countBooksFinishedInDateRange(userId: number, cutoff: AchievementCutoff | null, start: Date, end: Date): Promise<number> {
     const [{ value }] = await this.db
-      .select({ value: count() })
+      .select({ value: countBookUnitsSql(readingAttempts.id) })
       .from(readingAttempts)
+      .leftJoin(books, eq(books.id, readingAttempts.bookId))
+      .leftJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(
         and(
           eq(readingAttempts.userId, userId),
@@ -825,9 +836,11 @@ export class AchievementRepository {
 
   async countFinishedBooksByMaxPageCount(userId: number, cutoff: AchievementCutoff | null, maxPages: number): Promise<number> {
     const [{ value }] = await this.db
-      .select({ value: countDistinct(workKeySql(userBookStatus.bookId)) })
+      .select({ value: countBookUnitsSql(workKeySql(userBookStatus.bookId)) })
       .from(userBookStatus)
       .innerJoin(bookMetadata, eq(userBookStatus.bookId, bookMetadata.bookId))
+      .innerJoin(books, eq(books.id, userBookStatus.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
       .where(
         and(
           eq(userBookStatus.userId, userId),
@@ -877,11 +890,14 @@ export class AchievementRepository {
   }
 
   async maxBooksPerGenre(userId: number, cutoff: AchievementCutoff | null): Promise<number> {
-    const works = countDistinct(workKeySql(userBookStatus.bookId));
+    const works = countBookUnitsSql(workKeySql(userBookStatus.bookId));
     const rows = await this.db
       .select({ cnt: works })
       .from(userBookStatus)
       .innerJoin(bookGenres, eq(userBookStatus.bookId, bookGenres.bookId))
+      .innerJoin(books, eq(books.id, userBookStatus.bookId))
+      .innerJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(and(eq(userBookStatus.userId, userId), eq(userBookStatus.status, 'read'), finishedSince(cutoff, userId, userBookStatus.bookId)))
       .groupBy(bookGenres.genreId)
       .orderBy(desc(works))
@@ -1046,19 +1062,25 @@ export class AchievementRepository {
   }
 
   async hasMonthWithBooksFinished(userId: number, cutoff: AchievementCutoff | null, minCount: number): Promise<boolean> {
-    const result = await this.db.execute<{ found: boolean }>(sql`
-      SELECT EXISTS (
-        SELECT 1
-        FROM reading_attempts
-        WHERE user_id = ${userId}
-          AND outcome = 'completed'
-          AND ended_on IS NOT NULL
-          AND deleted_at IS NULL${andRaw(cutoff, (c) => sql`ended_on >= ${rawDay(c)}`)}
-        GROUP BY DATE_TRUNC('month', ended_on)
-        HAVING COUNT(*) >= ${minCount}
-      ) AS found
-    `);
-    return (result as unknown as { rows: Array<{ found: boolean }> }).rows[0]?.found ?? false;
+    const [row] = await this.db
+      .select({ one: sql<number>`1` })
+      .from(readingAttempts)
+      .leftJoin(books, eq(books.id, readingAttempts.bookId))
+      .leftJoin(libraries, eq(libraries.id, books.libraryId))
+      .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .where(
+        and(
+          eq(readingAttempts.userId, userId),
+          eq(readingAttempts.outcome, 'completed'),
+          isNotNull(readingAttempts.endedOn),
+          isNull(readingAttempts.deletedAt),
+          attemptEndedSince(cutoff),
+        ),
+      )
+      .groupBy(sql`date_trunc('month', ${readingAttempts.endedOn})`)
+      .having(sql`${countBookUnitsSql(readingAttempts.id)} >= ${minCount}`)
+      .limit(1);
+    return !!row;
   }
 
   async hasSessionWithProgressDeltaAtLeast(userId: number, cutoff: AchievementCutoff | null, minDelta: number): Promise<boolean> {

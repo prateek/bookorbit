@@ -92,9 +92,9 @@ describe('UserStatisticsRepository', () => {
     const fields = db.select.mock.calls[0]![0] as Record<string, SQL>;
     const dialect = new PgDialect();
     expect(dialect.sqlToQuery(fields.completedBooks).sql.replace(/\s+/g, ' ')).toBe(
-      `count(distinct coalesce('g' || (SELECT bl.group_id FROM book_links bl WHERE bl.book_id = "user_book_status"."book_id"), 'b' || "user_book_status"."book_id")) filter (where "user_book_status"."status" = 'read')::int`,
+      `count(distinct case when "libraries"."count_series_as_one_book" and "book_metadata"."series_id" is not null then 's' || "book_metadata"."series_id" else (coalesce('g' || (SELECT bl.group_id FROM book_links bl WHERE bl.book_id = "user_book_status"."book_id"), 'b' || "user_book_status"."book_id"))::text end) filter (where "user_book_status"."status" = 'read')::int`,
     );
-    expect(dialect.sqlToQuery(fields.trackedBooks).sql).toBe('count(*)::int');
+    expect(dialect.sqlToQuery(fields.trackedBooks).sql).toContain('else ("user_book_status"."book_id")::text end)');
   });
 
   it('counts completed reading attempts for the activity completion timeline', async () => {
@@ -473,7 +473,7 @@ describe('UserStatisticsRepository', () => {
       expect(calls[0]!.text).toContain('"reading_attempts"."ended_on" >=');
       expect(calls[0]!.text).toContain('"reading_attempts"."ended_on" <=');
       expect(calls[0]!.params).toEqual(expect.arrayContaining([5, 'completed', '2026-01-01', '2026-12-31', 2]));
-      expect(calls[1]!.text).toContain('order by "reading_attempts"."ended_on" asc, "reading_attempts"."id" asc');
+      expect(calls[1]!.text).toContain('order by min("reading_attempts"."ended_on")');
       expect(calls[1]!.params).toEqual(expect.arrayContaining([2]));
     });
 

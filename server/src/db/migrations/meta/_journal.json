@@ -1310,6 +1310,13 @@
       "when": 1797133593098,
       "tag": "0186_add_user_unfollowed_series",
       "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1797133593099,
+      "tag": "0187_count_series_as_one_book",
+      "breakpoints": true
     }
   ]
 }

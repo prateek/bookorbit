@@ -875,7 +875,7 @@ describe('AchievementRepository', () => {
       const sql = flattenSql(db.execute.mock.calls[0]![0]);
       expect(sql).toContain('LEFT JOIN book_files bf ON bf.id = rs.book_file_id');
       expect(sql).toContain('JOIN book_metadata bm ON bm.book_id = COALESCE(bf.book_id, rs.book_id)');
-      expect(sql).toContain('AND (bf.id IS NOT NULL OR rs.file_format_snapshot IS NOT NULL)');
+      expect(sql).toContain("AND (bf.id IS NOT NULL OR rs.file_format_snapshot IS NOT NULL OR rs.source IS DISTINCT FROM 'manual')");
     });
 
     it("getPagesOnDay windows the day in the reader's timezone", async () => {
@@ -1780,16 +1780,18 @@ describe('AchievementRepository', () => {
 
   describe('hasMonthWithBooksFinished', () => {
     it('returns true when a month had enough finished books', async () => {
-      const db = { execute: vi.fn().mockResolvedValue({ rows: [{ found: true }] }) };
+      const chain = makeSelectChain([{ one: 1 }]);
+      const db = { select: vi.fn().mockReturnValue(chain) };
       const repo = makeRepo(db);
 
       const result = await repo.hasMonthWithBooksFinished(1, null, 5);
 
       expect(result).toBe(true);
+      expect(boundValues(chain.having.mock.calls[0]?.[0])).toContain(5);
     });
 
     it('returns false when no month reached the minimum', async () => {
-      const db = { execute: vi.fn().mockResolvedValue({ rows: [{ found: false }] }) };
+      const db = { select: vi.fn().mockReturnValue(makeSelectChain([])) };
       const repo = makeRepo(db);
 
       const result = await repo.hasMonthWithBooksFinished(1, null, 5);
