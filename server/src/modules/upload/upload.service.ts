@@ -306,6 +306,7 @@ export class UploadService {
           sizeBytes,
           fileHash,
           format,
+          refreshMetadataWhenPrimary: true,
         });
       });
 
@@ -345,8 +346,10 @@ export class UploadService {
     sizeBytes: number;
     fileHash: string;
     format: string;
+    /** Off for generated files, whose embedded metadata only mirrors the book's own. */
+    refreshMetadataWhenPrimary?: boolean;
   }): Promise<AddBookFileResult> {
-    const { bookId, libraryFolderId, libraryFolderPath, destination, sizeBytes, fileHash, format } = params;
+    const { bookId, libraryFolderId, libraryFolderPath, destination, sizeBytes, fileHash, format, refreshMetadataWhenPrimary } = params;
     const fileStat = await stat(destination, { bigint: true });
     const ino = fileStat.ino;
     const relPath = relative(libraryFolderPath, destination);
@@ -430,7 +433,14 @@ export class UploadService {
       };
     });
 
-    this.processor.extractAudioDurationAsync(bookId, destination, format);
+    // A file that becomes primary now represents the book, so its embedded metadata
+    // (respecting locked fields) replaces the previous primary's; the full extraction
+    // also aggregates audio duration. Secondary files only contribute audio duration.
+    if (isPrimary && refreshMetadataWhenPrimary) {
+      this.processor.extractMetadataAsync(bookId, destination, format);
+    } else {
+      this.processor.extractAudioDurationAsync(bookId, destination, format);
+    }
     this.processor.extractAddedAudioChaptersAsync(bookId, format);
     this.processor.reconcileCoversAsync([bookId]);
     this.bookChanges.notify({ bookIds: [bookId] });

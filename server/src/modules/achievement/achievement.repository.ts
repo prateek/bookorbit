@@ -66,10 +66,11 @@ export type CelebrationAcknowledgementResult = 'acknowledged' | 'foreign' | 'mis
 
 /**
  * Sessions read from a file, including ones kept after their file was deleted. Manual sessions have
- * neither, and page counts leave them out. Needs `book_files` left joined on the session's file.
+ * neither, and page counts leave them out. A session whose file link was cleared without a format
+ * snapshot still came from a file unless it is manual. Needs `book_files` left joined on the session's file.
  */
 function readFromFile() {
-  return or(isNotNull(bookFiles.id), isNotNull(readingSessions.fileFormatSnapshot));
+  return or(isNotNull(bookFiles.id), isNotNull(readingSessions.fileFormatSnapshot), sql`${readingSessions.source} is distinct from 'manual'`);
 }
 
 @Injectable()
@@ -1215,7 +1216,7 @@ export class AchievementRepository {
         LEFT JOIN book_files bf ON bf.id = rs.book_file_id
         JOIN book_metadata bm ON bm.book_id = COALESCE(bf.book_id, rs.book_id)
         WHERE rs.user_id = ${userId}
-          AND (bf.id IS NOT NULL OR rs.file_format_snapshot IS NOT NULL)
+          AND (bf.id IS NOT NULL OR rs.file_format_snapshot IS NOT NULL OR rs.source IS DISTINCT FROM 'manual')
           AND bm.page_count IS NOT NULL AND bm.page_count > 0
           AND rs.progress_delta IS NOT NULL AND rs.progress_delta > 0 AND rs.progress_delta <= 100
           AND rs.duration_seconds > 0${andRaw(cutoff, (c) => sql`rs.started_at >= ${rawInstant(c)}`)}

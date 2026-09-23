@@ -68,10 +68,11 @@ describe('book file deletion and reading sessions', () => {
     expect(statements[1]).toMatch(/^with deleted as \( delete from "book_files"/);
   });
 
-  it('leaves sessions to the cascade when the delete does not keep them, as merges and rollbacks do', async () => {
+  it('drops sessions with their files when the delete does not keep them, as merges and rollbacks do', async () => {
     const { db, statements } = recorder();
     await deleteBookFilesWithHashInvalidation(db as never, eq(bookFiles.id, 9));
     expect(statements).toHaveLength(1);
-    expect(statements[0]).not.toContain('reading_sessions');
+    expect(statements[0]).toContain('delete from "reading_sessions"');
+    expect(statements[0]).not.toContain('file_format_snapshot');
   });
 });

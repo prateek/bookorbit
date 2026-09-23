@@ -60,9 +60,14 @@ export async function deleteBookFilesWithHashInvalidation(
   options: { keepReadingSessions?: boolean } = {},
 ): Promise<void> {
   if (options.keepReadingSessions) await retainFileReadingSessions(db, filter);
+  // Sessions still on the files go with them here, because their foreign key only sets null.
   await db.execute(sql`
     with deleted as (
       delete from ${schema.bookFiles} where ${filter} returning book_id
+    ),
+    dropped_sessions as (
+      delete from ${schema.readingSessions}
+      where ${schema.readingSessions.bookFileId} in (select ${schema.bookFiles.id} from ${schema.bookFiles} where ${filter})
     )
     update ${schema.libraries}
     set koreader_hash_revision = koreader_hash_revision + 1

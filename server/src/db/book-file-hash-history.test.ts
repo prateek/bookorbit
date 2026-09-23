@@ -33,7 +33,7 @@ describe('hash identity revision writes', () => {
   // Deleting books also tombstones their Kobo entitlements and drops link groups left with one member in
   // the same statement; for a folder both repeat the books filter.
   it.each([
-    { table: 'book_files', run: deleteBookFilesWithHashInvalidation, filter: eq(schema.bookFiles.id, 22), statements: 1, params: [22] },
+    { table: 'book_files', run: deleteBookFilesWithHashInvalidation, filter: eq(schema.bookFiles.id, 22), statements: 1, params: [22, 22] },
     { table: 'books', run: deleteBooksWithHashInvalidation, filter: eq(schema.books.id, 22), statements: 2, params: [22, 22] },
     {
       table: 'library_folders',

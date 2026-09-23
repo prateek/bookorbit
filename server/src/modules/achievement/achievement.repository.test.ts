@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { bookMetadata } from '../../db/schema';
 import { AchievementRepository } from './achievement.repository';
 
 function flattenSql(value: unknown): string {
@@ -1982,6 +1983,32 @@ describe('AchievementRepository', () => {
       const result = await repo.getMaxSessionPages(1, null);
 
       expect(result).toBe(0);
+    });
+  });
+
+  describe('page totals for sessions whose file was removed', () => {
+    // reading_sessions.book_file_id is ON DELETE SET NULL, and rows cleared before snapshots existed carry no format.
+    it.each([
+      ['getMaxSessionPages', (repo: AchievementRepository) => repo.getMaxSessionPages(1, null)],
+      ['getPagesOnDay', (repo: AchievementRepository) => repo.getPagesOnDay(1, null, new Date('2024-03-15'), 'UTC')],
+    ])('%s counts them through the session book', async (_name, run) => {
+      const chain = makeSelectChain([{ value: 10 }]);
+
+      await run(makeRepo({ select: vi.fn().mockReturnValue(chain) }));
+
+      expect(chain.innerJoin!.mock.calls[0]![0]).toBe(bookMetadata);
+      expect(flattenSql(chain.innerJoin!.mock.calls[0]![1])).toContain('coalesce');
+      expect(flattenSql(chain.where!.mock.calls[0]![0])).toContain("is distinct from 'manual'");
+    });
+
+    it('getMaxPagesInADay counts them through the session book', async () => {
+      const db = { execute: vi.fn().mockResolvedValue({ rows: [{ max_pages: 10 }] }) };
+
+      await makeRepo(db).getMaxPagesInADay(1, null, 'UTC');
+
+      const text = flattenSql(db.execute.mock.calls[0]![0]);
+      expect(text).toContain('COALESCE(bf.book_id, rs.book_id)');
+      expect(text).toContain("rs.source IS DISTINCT FROM 'manual'");
     });
   });
 
