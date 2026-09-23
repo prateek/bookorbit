@@ -45,7 +45,7 @@ const iconRadiusClass = computed(() => (themeStore.radius === 'sharp' ? 'rounded
 const addMenuLabel = computed(() => t('components.sidebar.sectionHeader.addToSection', { section: props.label }))
 const addMenuButton = useTemplateRef<HTMLButtonElement>('addMenuButton')
 const addButtonClass =
-  'flex h-6 w-6 shrink-0 items-center justify-center text-primary outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring'
+  'flex h-6 w-6 shrink-0 items-center justify-center pointer-coarse:size-11 text-primary outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring'
 
 function handleToggle() {
   emit('toggle')
@@ -82,11 +82,11 @@ const showCount = computed(() => !props.isOpen && typeof props.count === 'number
 </script>
 
 <template>
-  <div class="flex h-8 items-center group-data-[collapsible=icon]:hidden">
+  <div class="flex h-8 items-center pointer-coarse:h-11 group-data-[collapsible=icon]:hidden">
     <button
       v-if="collapsible"
       type="button"
-      class="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md pr-0.5 pl-2 text-left outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+      class="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md pr-0.5 pl-2 pointer-coarse:h-11 text-left outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring"
       :aria-expanded="isOpen"
       :aria-controls="contentId"
       @click="handleToggle"
@@ -138,7 +138,7 @@ const showCount = computed(() => !props.isOpen && typeof props.count === 'number
 
     <DropdownMenu v-if="hasMenu">
       <DropdownMenuTrigger
-        class="flex h-6 w-6 shrink-0 items-center justify-center outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+        class="flex h-6 w-6 shrink-0 items-center justify-center pointer-coarse:size-11 outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
         :class="[iconRadiusClass, isReordering ? 'text-primary' : 'text-muted-foreground']"
         :aria-label="t('components.sidebar.sectionHeader.menuAria', { section: label })"
       >

@@ -48,4 +48,7 @@
   var fixedBackgroundsWork = !(typeof CSS !== 'undefined' && CSS.supports && CSS.supports('-webkit-touch-callout', 'none'))
   if (glowReach > 100 && fixedBackgroundsWork && GLOW_SPILL_STYLES.indexOf(appliedStyle) !== -1) root.setAttribute('data-glow-spill', '')
   root.setAttribute('data-glow-texture', glowTexture)
+  // Close to the resolved --background; the theme store replaces it with the exact color once styles load.
+  var themeColor = document.querySelector('meta[name="theme-color"]')
+  if (themeColor) themeColor.setAttribute('content', isDark ? '#0a0a0c' : '#fcfcfd')
 })()

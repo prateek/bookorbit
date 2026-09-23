@@ -20,7 +20,8 @@ import { useStoryGuideBuildRequest } from '@/features/story-guide/composables/us
 
 const ReadAloudMenuDialog = defineAsyncComponent(() => import('@/features/read-aloud/components/ReadAloudMenuDialog.vue'))
 
-const TOASTER_BOTTOM = 'max(16px, var(--tts-mini-player-clearance, 0px), var(--chapter-save-bar-clearance, 0px))'
+const TOASTER_BOTTOM =
+  'max(calc(16px + var(--app-bottom-nav-height, 0px)), var(--tts-mini-player-clearance, 0px), var(--chapter-save-bar-clearance, 0px))'
 const TOASTER_OFFSET = { right: '16px', bottom: TOASTER_BOTTOM }
 const TOASTER_MOBILE_OFFSET = { ...TOASTER_OFFSET, left: '16px' }
 
