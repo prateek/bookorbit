@@ -865,6 +865,8 @@ export class AuthorsService {
     description: string | null;
     bookCount: number;
     workCount?: number;
+    seriesCount?: number;
+    serialBookCount?: number;
     lastAddedAt: Date | null;
     coverBookId?: number | null;
   }): AuthorSummary {
@@ -875,6 +877,8 @@ export class AuthorsService {
       description: row.description,
       bookCount: row.bookCount,
       ...(row.workCount !== undefined ? { workCount: row.workCount } : {}),
+      ...(row.seriesCount !== undefined ? { seriesCount: row.seriesCount } : {}),
+      ...(row.serialBookCount !== undefined ? { serialBookCount: row.serialBookCount } : {}),
       lastAddedAt: row.lastAddedAt ? row.lastAddedAt.toISOString() : null,
       coverBookId: row.coverBookId ?? null,
     };

@@ -9213,7 +9213,6 @@
       "resultCount": "{shown} od {total}",
       "noMatches": "Ni zadetkov",
       "noMatchesHint": "Poskusite z drugačno poizvedbo.",
-      "bookCount": "Knjige: {count}",
       "librariesEmptyHint": "Ustvarite knjižnico, da začnete dodajati knjige.",
       "smartScopesEmptyHint": "Pametni obsegi shranijo nabor filtrov, ki jih pogosto uporabljate.",
       "collectionsEmptyHint": "Zbirke združujejo knjige, ki jih izberete ročno."

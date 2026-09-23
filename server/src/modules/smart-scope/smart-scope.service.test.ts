@@ -61,7 +61,7 @@ function makeService() {
     unsubscribeFromKobo: vi.fn(),
   };
   const bookReadService = {
-    countBooksAndWorks: vi.fn(),
+    summarizeWhere: vi.fn(),
     findCards: vi.fn(),
   };
   const queryBuilder = {
@@ -126,7 +126,7 @@ describe('SmartScopeService', () => {
     smartScopeRepo.findAllForUser.mockResolvedValue([firstSmartScope, secondSmartScope]);
     libraryService.findAccessibleLibraryIds.mockResolvedValue([2, 3]);
     queryBuilder.buildWhere.mockReturnValueOnce('where-2');
-    bookReadService.countBooksAndWorks.mockResolvedValueOnce({ bookCount: 7, workCount: 5 });
+    bookReadService.summarizeWhere.mockResolvedValueOnce({ bookCount: 7, workCount: 5, seriesCount: 2, unreadCount: 4 });
 
     const result = await service.findAll(user);
 
@@ -137,9 +137,10 @@ describe('SmartScopeService', () => {
       timeZone: 'UTC',
       contentFilters: EMPTY_CONTENT_FILTER_RULES,
     });
+    expect(bookReadService.summarizeWhere).toHaveBeenCalledWith('where-2', 8);
     expect(result).toEqual([
       { ...firstSmartScope, isOwner: false, koboSyncEnabled: false, bookCount: 0, workCount: 0 },
-      { ...secondSmartScope, isOwner: false, koboSyncEnabled: false, bookCount: 7, workCount: 5 },
+      { ...secondSmartScope, isOwner: false, koboSyncEnabled: false, bookCount: 7, workCount: 5, seriesCount: 2, unreadCount: 4 },
     ]);
   });
 
@@ -156,18 +157,18 @@ describe('SmartScopeService', () => {
 
     let inFlight = 0;
     let peakInFlight = 0;
-    bookReadService.countBooksAndWorks.mockImplementation(async () => {
+    bookReadService.summarizeWhere.mockImplementation(async () => {
       inFlight += 1;
       peakInFlight = Math.max(peakInFlight, inFlight);
       await new Promise((resolve) => setImmediate(resolve));
       inFlight -= 1;
-      return { bookCount: 3, workCount: 2 };
+      return { bookCount: 3, workCount: 2, seriesCount: 1, unreadCount: 0 };
     });
 
     const result = await service.findAll(makeUser({ id: 8 }));
 
     expect(peakInFlight).toBeLessThanOrEqual(4);
-    expect(bookReadService.countBooksAndWorks).toHaveBeenCalledTimes(12);
+    expect(bookReadService.summarizeWhere).toHaveBeenCalledTimes(12);
     expect(result.map((scope) => scope.id)).toEqual(scopes.map((scope) => scope.id));
     expect(result.every((scope) => scope.bookCount === 3)).toBe(true);
   });
@@ -191,13 +192,13 @@ describe('SmartScopeService', () => {
     smartScopeRepo.findAllForUser.mockResolvedValue([brokenScope, healthyScope]);
     libraryService.findAccessibleLibraryIds.mockResolvedValue([2, 3]);
     queryBuilder.buildWhere.mockReturnValueOnce('where-2');
-    bookReadService.countBooksAndWorks.mockResolvedValueOnce({ bookCount: 7, workCount: 5 });
+    bookReadService.summarizeWhere.mockResolvedValueOnce({ bookCount: 7, workCount: 5, seriesCount: 2, unreadCount: 4 });
 
     const result = await service.findAll(user);
 
     expect(result).toEqual([
       { ...brokenScope, isOwner: false, koboSyncEnabled: false, bookCount: null, workCount: null },
-      { ...healthyScope, isOwner: false, koboSyncEnabled: false, bookCount: 7, workCount: 5 },
+      { ...healthyScope, isOwner: false, koboSyncEnabled: false, bookCount: 7, workCount: 5, seriesCount: 2, unreadCount: 4 },
     ]);
     expect(queryBuilder.buildWhere).toHaveBeenCalledTimes(1);
     expect(queryBuilder.buildWhere).toHaveBeenCalledWith(healthyScope.filter, {
@@ -339,7 +340,7 @@ describe('SmartScopeService', () => {
     smartScopeRepo.findAllForUser.mockResolvedValue([brokenScope]);
     libraryService.findAccessibleLibraryIds.mockResolvedValue([2, 3]);
     queryBuilder.buildWhere.mockReturnValueOnce('where-3');
-    bookReadService.countBooksAndWorks.mockRejectedValueOnce(new Error('date/time field value out of range: "21-12-31"'));
+    bookReadService.summarizeWhere.mockRejectedValueOnce(new Error('date/time field value out of range: "21-12-31"'));
 
     await expect(service.findAll(user)).rejects.toThrow('date/time field value out of range');
   });
@@ -449,19 +450,19 @@ describe('SmartScopeService', () => {
     smartScopeRepo.insert.mockResolvedValue([created]);
     libraryService.findAccessibleLibraryIds.mockResolvedValue([2, 3]);
     queryBuilder.buildWhere.mockReturnValue('visible-matches');
-    bookReadService.countBooksAndWorks.mockResolvedValue({ bookCount: 7, workCount: 5 });
+    bookReadService.summarizeWhere.mockResolvedValue({ bookCount: 7, workCount: 5, seriesCount: 2, unreadCount: 4 });
     const user = makeUser({ settings: { timezone: 'America/Denver' } });
 
     const result = await service.create({ name: created.name, icon: 'Aperture', filter: created.filter, defaultSort: [] }, user);
 
-    expect(result).toEqual({ ...created, isOwner: true, koboSyncEnabled: false, bookCount: 7, workCount: 5 });
+    expect(result).toEqual({ ...created, isOwner: true, koboSyncEnabled: false, bookCount: 7, workCount: 5, seriesCount: 2, unreadCount: 4 });
     expect(queryBuilder.buildWhere).toHaveBeenCalledWith(created.filter, {
       accessibleLibraryIds: [2, 3],
       userId: user.id,
       timeZone: 'America/Denver',
       contentFilters: user.contentFilters,
     });
-    expect(bookReadService.countBooksAndWorks).toHaveBeenCalledExactlyOnceWith('visible-matches');
+    expect(bookReadService.summarizeWhere).toHaveBeenCalledExactlyOnceWith('visible-matches', user.id);
     expect(smartScopeRepo.findAllForUser).not.toHaveBeenCalled();
   });
 
@@ -477,13 +478,13 @@ describe('SmartScopeService', () => {
     smartScopeRepo.update.mockResolvedValue([updated]);
     libraryService.findAccessibleLibraryIds.mockResolvedValue([2]);
     queryBuilder.buildWhere.mockReturnValue('updated-matches');
-    bookReadService.countBooksAndWorks.mockResolvedValue({ bookCount: 3, workCount: 2 });
+    bookReadService.summarizeWhere.mockResolvedValue({ bookCount: 3, workCount: 2, seriesCount: 1, unreadCount: 0 });
 
     const result = await service.update(existing.id, { filter: updated.filter }, makeUser());
 
-    expect(result).toEqual({ ...updated, isOwner: true, koboSyncEnabled: false, bookCount: 3, workCount: 2 });
+    expect(result).toEqual({ ...updated, isOwner: true, koboSyncEnabled: false, bookCount: 3, workCount: 2, seriesCount: 1, unreadCount: 0 });
     expect(queryBuilder.buildWhere).toHaveBeenCalledWith(updated.filter, expect.objectContaining({ accessibleLibraryIds: [2], userId: 12 }));
-    expect(bookReadService.countBooksAndWorks).toHaveBeenCalledExactlyOnceWith('updated-matches');
+    expect(bookReadService.summarizeWhere).toHaveBeenCalledExactlyOnceWith('updated-matches', 12);
     expect(smartScopeRepo.findAllForUser).not.toHaveBeenCalled();
   });
 

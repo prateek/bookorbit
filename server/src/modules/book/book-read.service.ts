@@ -53,8 +53,8 @@ export class BookReadService {
     return attachCardGuides(this.bookRepo, cards);
   }
 
-  countBooksAndWorks(where: SQL | undefined): Promise<{ bookCount: number; workCount: number }> {
-    return this.bookRepo.countBooksAndWorks(where);
+  summarizeWhere(where: SQL | undefined, userId: number) {
+    return this.bookRepo.summarizeWhere(where, userId);
   }
 
   findLibraryIdsByBookIds(bookIds: number[]) {

@@ -13468,7 +13468,6 @@
       "resultCount": "{shown} / {total}",
       "noMatches": "Nincs találat",
       "noMatchesHint": "Próbálj meg egy másik keresési kifejezést.",
-      "bookCount": "Könyvek: {count}",
       "librariesEmptyHint": "Hozz létre egy könyvtárat a könyvek hozzáadásának megkezdéséhez.",
       "smartScopesEmptyHint": "Az okos gyűjtőkörök elmentik a gyakran használt szűrőkombinációkat.",
       "collectionsEmptyHint": "A gyűjtemények a kézzel kiválasztott könyveidet csoportosítják."

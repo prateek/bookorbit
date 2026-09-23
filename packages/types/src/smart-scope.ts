@@ -23,6 +23,10 @@ export interface SmartScope {
   bookCount?: number | null;
   /** `bookCount` with linked editions counted once. */
   workCount?: number | null;
+  /** Distinct series among the matching books. */
+  seriesCount?: number;
+  /** Matching books the requesting user has not read. */
+  unreadCount?: number;
   createdAt: string;
   updatedAt: string;
 }

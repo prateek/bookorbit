@@ -12534,7 +12534,6 @@
       "resultCount": "{shown} из {total}",
       "noMatches": "Нет совпадений",
       "noMatchesHint": "Попробуйте другой поисковый запрос.",
-      "bookCount": "Книги: {count}",
       "librariesEmptyHint": "Создайте библиотеку для добавления книг.",
       "smartScopesEmptyHint": "Умные списки сохраняют часто используемый набор фильтров.",
       "collectionsEmptyHint": "Подборки объединяют книги, которые вы выбираете вручную."
