@@ -206,6 +206,15 @@ describe('DashboardScroller', () => {
     expect(mountScroller({ type }).text()).toContain(copy)
   })
 
+  it('collapses an empty shelf to its header line', () => {
+    const wrapper = mountScroller({ type: 'continue-listening' })
+
+    const empty = wrapper.get('[data-testid="shelf-empty"]')
+    expect(empty.element.parentElement?.querySelector('h2')?.textContent).toBe('Shelf')
+    expect(wrapper.find('[data-testid="shelf-band"]').exists()).toBe(false)
+    expect(wrapper.findAll('button')).toHaveLength(0)
+  })
+
   it('asks cover cards for their labels so touch screens get titles below the cover', () => {
     const wrapper = mountScroller({ type: 'continue-reading', books: [makeBook(1, 'epub')] })
 
