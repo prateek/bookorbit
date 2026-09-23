@@ -61,7 +61,7 @@ import ActivateLink from '@/components/ActivateLink.vue'
 import { useOpenInNewTab } from '@/composables/useOpenInNewTab'
 import { issueCountText, issueOrNumberText } from '@/features/series/lib/magazine-summary'
 import { bookSeriesKind, seriesLocation as seriesPageLocation } from '@/features/series/lib/series-location'
-import { seriesNameWithPosition } from '@/features/series/lib/series-unit-label'
+import { seriesPositionToken } from '@/features/series/lib/series-unit-label'
 
 const COLLAPSED_SERIES_COVER_LIMIT = 3
 
@@ -138,10 +138,9 @@ const collapsedProgressPercent = computed(() => {
 const authorLine = computed(() => props.book.authors.join(', ') || null)
 const authorQuery = computed(() => props.book.authors[0] ?? null)
 const issueName = computed(() => (inMagazine.value && displaySeriesName.value ? issueOrNumberText(t, props.book.issue) : null))
-const seriesLine = computed(() => {
-  if (!displaySeriesName.value) return null
-  if (inMagazine.value) return displaySeriesName.value
-  return seriesNameWithPosition(t, displaySeriesName.value, props.book.seriesIndex, props.book.seriesUnit, props.book.seriesVolumeIndex)
+const seriesPositionLabel = computed(() => {
+  if (inMagazine.value || props.book.seriesIndex == null) return null
+  return seriesPositionToken(t, props.book.seriesIndex, props.book.seriesUnit, props.book.seriesVolumeIndex)
 })
 
 const isMissing = computed(() => props.book.status === 'missing')
@@ -166,7 +165,7 @@ const metaLine = computed(() => {
 const compactMetaLine = computed(() => {
   // An issue's name above already says its date, as precisely as it is known.
   const published = inMagazine.value && props.book.issue?.date ? null : displayPublishedDate(props.book.publishedDate, props.book.publishedYear)
-  return [seriesLine.value, issueName.value, published].filter(Boolean).join(' · ') || null
+  return [displaySeriesName.value, issueName.value, published].filter(Boolean).join(' · ') || null
 })
 
 const visibleTags = computed(() => props.book.genres.slice(0, 2))
@@ -579,6 +578,12 @@ function handleRowAuxClick(event: MouseEvent) {
             :aria-label="readStatusIcon.label"
             role="img"
           />
+          <span
+            v-if="seriesPositionLabel"
+            data-testid="book-list-row-series-position"
+            class="shrink-0 rounded bg-muted px-1.5 text-xs font-semibold leading-5 tabular-nums text-foreground"
+            >{{ seriesPositionLabel }}</span
+          >
           <ActivateLink
             v-if="rowLocation"
             :to="rowLocation"
@@ -607,7 +612,7 @@ function handleRowAuxClick(event: MouseEvent) {
           <span class="truncate">{{ displaySeriesName }}</span>
           <span class="max-w-3/4 shrink-0 overflow-hidden text-ellipsis whitespace-pre">{{ ` · ${issueName}` }}</span>
         </span>
-        <span v-else-if="seriesLine" class="hidden sm:block text-xs text-muted-foreground truncate italic">{{ seriesLine }}</span>
+        <span v-else-if="displaySeriesName" class="hidden sm:block text-xs text-muted-foreground truncate italic">{{ displaySeriesName }}</span>
         <span v-if="metaLine" class="hidden sm:block text-xs text-muted-foreground truncate">{{ metaLine }}</span>
         <div v-if="visibleTags.length > 0" class="hidden sm:flex items-center gap-1 flex-wrap">
           <span v-for="tag in visibleTags" :key="tag" class="text-[11px] px-1.5 py-0 rounded-full bg-muted text-muted-foreground leading-5">{{

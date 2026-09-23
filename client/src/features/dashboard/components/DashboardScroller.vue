@@ -46,6 +46,17 @@ const { books, stacks, loading, error, refresh } = useDashboardScroller(
 )
 
 const bands = computed(() => chunkIntoBands(books.value, shelfRows.value))
+const isEmpty = computed(() => !loading.value && !error.value && books.value.length === 0)
+
+const emptyMessage = computed(() => {
+  if (props.type === 'continue-reading') return t('dashboard.scroller.empty.continueReading')
+  if (props.type === 'continue-listening') return t('dashboard.scroller.empty.continueListening')
+  if (props.type === 'want-to-read') return t('dashboard.scroller.empty.wantToRead')
+  if (props.type === 'up-next-in-series') return t('dashboard.scroller.empty.upNextInSeries')
+  if (props.type === 'recently-added') return t('dashboard.scroller.empty.recentlyAdded')
+  if (props.type === 'smart-scope') return t('dashboard.scroller.empty.smartScope')
+  return t('dashboard.scroller.empty.default')
+})
 
 const scrollEl = ref<HTMLElement | null>(null)
 const bandsEl = ref<HTMLElement | null>(null)
@@ -144,9 +155,10 @@ const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
     v-bind="attrs"
     class="group/scroller flex flex-col rounded-2xl border border-primary/40 bg-card/30 p-3.5 shadow-sm backdrop-blur-[1px] sm:px-4.5 sm:pb-4.5"
   >
-    <header class="mb-3.25 flex min-h-5 items-center gap-2">
+    <header class="flex min-h-5 items-center gap-2" :class="isEmpty ? '' : 'mb-3.25'">
       <component :is="SHELF_ICONS[type]" :size="16" class="shrink-0 text-primary" aria-hidden="true" />
       <h2 class="min-w-0 truncate text-[15px] leading-5 font-semibold text-foreground">{{ title }}</h2>
+      <p v-if="isEmpty" data-testid="shelf-empty" class="min-w-0 flex-1 truncate text-xs text-muted-foreground sm:text-sm">{{ emptyMessage }}</p>
       <div class="ms-auto flex shrink-0 items-center gap-1 text-[13px] font-medium">
         <template v-if="overflows && !expanded">
           <button
@@ -213,24 +225,8 @@ const TILE = 'w-[calc((100cqi-(var(--across)-1)*var(--gap))/var(--across))]'
       </button>
     </div>
 
-    <!-- Empty -->
-    <div v-else-if="books.length === 0" class="flex flex-col items-center justify-center gap-3 py-6 text-center">
-      <div class="flex h-11 w-11 items-center justify-center rounded-full bg-muted" aria-hidden="true">
-        <component :is="SHELF_ICONS[type]" :size="18" class="text-muted-foreground" />
-      </div>
-      <p class="text-sm text-muted-foreground">
-        <template v-if="type === 'continue-reading'">{{ t('dashboard.scroller.empty.continueReading') }}</template>
-        <template v-else-if="type === 'continue-listening'">{{ t('dashboard.scroller.empty.continueListening') }}</template>
-        <template v-else-if="type === 'want-to-read'">{{ t('dashboard.scroller.empty.wantToRead') }}</template>
-        <template v-else-if="type === 'up-next-in-series'">{{ t('dashboard.scroller.empty.upNextInSeries') }}</template>
-        <template v-else-if="type === 'recently-added'">{{ t('dashboard.scroller.empty.recentlyAdded') }}</template>
-        <template v-else-if="type === 'smart-scope'">{{ t('dashboard.scroller.empty.smartScope') }}</template>
-        <template v-else>{{ t('dashboard.scroller.empty.default') }}</template>
-      </p>
-    </div>
-
     <!-- Books -->
-    <div v-else class="@container">
+    <div v-else-if="!isEmpty" class="@container">
       <!-- The padding leaves room for a cover to lift and for the sheets behind a stack, and the margin takes it back. -->
       <div
         ref="scrollEl"

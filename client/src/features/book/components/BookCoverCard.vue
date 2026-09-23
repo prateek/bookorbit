@@ -91,6 +91,8 @@ const props = defineProps<{
   mediaKind?: ConcreteBookMediaKind | null
   /** The grid names the book itself in the `caption` slot, as a magazine does with its issues, so the series position stays off the cover. */
   ownCaption?: boolean
+  /** Set by the list when every item shares one format, so the badge would say nothing. */
+  hideFormatBadge?: boolean
   /** Leaves the cover bare at rest but for its progress: the badges a person turned on wait for the hover panel. */
   quiet?: boolean
 }>()
@@ -221,7 +223,7 @@ const showSendDialog = ref(false)
 
 const hasProgress = computed(() => props.book.readingProgress != null && props.book.readingProgress > 0)
 const showProgressBar = computed(() => cardOverlays.value.includes('progress-bar') && hasProgress.value)
-const showFormatOverlay = computed(() => cardOverlays.value.includes('format') && hasFormatBadges.value)
+const showFormatOverlay = computed(() => !props.hideFormatBadge && cardOverlays.value.includes('format') && hasFormatBadges.value)
 const showPanelFormats = computed(() => chosenOverlays.value.includes('format') && hasFormatBadges.value)
 const showRatingOverlay = computed(() => cardOverlays.value.includes('rating') && props.book.rating != null)
 /** Only where the server says the book has a guide, and the person turned the mark on: it is off by default. */
@@ -721,10 +723,10 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
             <div
               v-if="showSeriesPositionBadge"
               data-testid="card-series-position"
-              class="flex items-center bg-black/60 rounded-full px-1.5 py-0.5 transition-opacity duration-150"
+              class="flex items-center bg-black/80 rounded-full px-2 py-1 transition-opacity duration-150"
               :class="restFadeClass"
             >
-              <span class="text-[9px] font-bold text-white leading-none">{{ seriesPositionLabel }}</span>
+              <span class="text-xs font-bold tabular-nums text-white leading-none">{{ seriesPositionLabel }}</span>
             </div>
 
             <div
