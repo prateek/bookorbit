@@ -72,6 +72,7 @@ export * from "./notification";
 export * from "./app-info";
 export * from "./release-notes";
 export * from "./series";
+export * from "./related-shelf";
 export * from "./series-index";
 export * from "./series-unit";
 export * from "./periodical";
