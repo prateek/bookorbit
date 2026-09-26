@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, onUnmounted, shallowRef } from 'vue'
+import { openDownloadedFile, trackOpenedBook } from '@/features/offline/offline-session'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { interactionPlugin } from '@embedpdf/vue/interaction'
@@ -38,7 +39,7 @@ const { onActivity, elapsedMinutes } = useReadingSession(
     percentage: progress.percentage.value,
     pageNumber: progress.pageNumber.value,
   }),
-  { trackingEnabled },
+  { trackingEnabled, bookId: props.bookId },
 )
 const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled })
 
@@ -162,6 +163,12 @@ function handleBack() {
   goBack()
 }
 
+async function fetchDocument(signal: AbortSignal): Promise<ArrayBuffer> {
+  const response = await api(`/api/v1/books/files/${props.fileId}/serve`, { signal })
+  if (!response.ok) throw new Error(t('reader.pdf.requestFailed', { status: response.status }))
+  return response.arrayBuffer()
+}
+
 // Each load mounts a new viewer, which starts its own engine and opens the file once; the
 // viewer reads its engine, plugins and documents only when it mounts.
 async function loadReader() {
@@ -172,13 +179,14 @@ async function loadReader() {
   documentError.value = null
   readerReady.value = false
   try {
-    const [, , response] = await Promise.all([
-      bookSettings.load(),
+    // A downloaded copy opens without the network; settings then come from this device's last copy.
+    const downloaded = await openDownloadedFile(props.fileId)
+    void trackOpenedBook(props.bookId, props.fileId)
+    const [, , buffer] = await Promise.all([
+      downloaded ? bookSettings.load().catch(() => undefined) : bookSettings.load(),
       progress.load(),
-      api(`/api/v1/books/files/${props.fileId}/serve`, { signal: abortController.signal }),
+      downloaded ? downloaded.arrayBuffer() : fetchDocument(abortController.signal),
     ])
-    if (!response.ok) throw new Error(t('reader.pdf.requestFailed', { status: response.status }))
-    const buffer = await response.arrayBuffer()
     if (buffer.byteLength === 0) throw new Error(t('reader.pdf.emptyDocument'))
     if (sequence !== loadSequence || abortController.signal.aborted) return
     const settings = bookSettings.effective.value as PdfReaderSettings

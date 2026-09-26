@@ -1,4 +1,7 @@
 import { computed, onUnmounted, ref, unref, type MaybeRef, type Ref } from 'vue'
+import { api } from '@/lib/api'
+import type { LocalProgress } from '@/features/offline/lib/offline-db'
+import { currentOfflineSession, whenOfflineSession } from '@/features/offline/offline-session'
 import { fetchFileProgress, saveReadingProgress } from '@/lib/reading-progress'
 import type { FoliateRenderer, RelocateDetail } from '../../epub/composables/useFoliate'
 
@@ -67,6 +70,26 @@ function positionStamp(data: Record<string, unknown>): number {
   return Math.max(text ?? 0, narration ?? 0)
 }
 
+function serverProgressToLocal(bookId: number, fileId: number, data: Record<string, unknown>): LocalProgress {
+  return {
+    fileId,
+    bookId,
+    percentage: normalizePercentage(data.percentage) ?? 0,
+    cfi: normalizeString(data.cfi),
+    pageNumber: normalizePageNumber(data.pageNumber),
+    positionSeconds: finiteNumber(data.positionSeconds),
+    mediaOverlayFragment: normalizeString(data.mediaOverlayFragment),
+    mediaOverlaySectionIndex: finiteNumber(data.mediaOverlaySectionIndex),
+    koboLocationSource: normalizeString(data.koboLocationSource),
+    koboLocationType: normalizeString(data.koboLocationType),
+    koboLocationValue: normalizeString(data.koboLocationValue),
+    koboContentSourceProgressPercent: normalizeNullablePercentage(data.koboContentSourceProgressPercent),
+    koreaderProgress: normalizeString(data.koreaderProgress),
+    source: 'text',
+    readAt: new Date(data.lastReadAt as string).toISOString(),
+  }
+}
+
 export function formatTimeRemaining(minutes: number): string {
   if (!Number.isFinite(minutes) || minutes < 0) return ''
   if (minutes < 1) return '< 1 min'
@@ -127,6 +150,12 @@ export function useReaderProgress(
   // holding another marker was written by another device just after this one.
   let knownNarrationFragment: string | null = null
   let adoptingNewerPosition = false
+  // The place this reader last loaded or recorded. The outbox delivers a recorded place without
+  // telling the reader its server stamp, so finding it on the server is not another device's move.
+  let ownCfi: string | null = null
+  // Saves this reader handed to the outbox and has not yet seen delivered, by the time they were read.
+  const undeliveredSaves = new Set<string>()
+  let queuedNarrationFragment: string | null = null
 
   function onVisibilityChange() {
     if (document.visibilityState === 'hidden') void flush()
@@ -153,9 +182,26 @@ export function useReaderProgress(
     () => (!!mediaOverlayFragment.value && mediaOverlaySectionIndex.value !== null) || (positionSeconds.value != null && positionSeconds.value > 0),
   )
 
+  /**
+   * The position this device last read wins over the server's until it has been delivered, and a
+   * position another device read later wins over it after. Offline, the local one is all there is.
+   */
   async function load() {
     if (!unref(trackingEnabled)) return
-    const data = await fetchFileProgress(fileId)
+    const session = await whenOfflineSession()
+    let server: Record<string, unknown> | null = null
+    try {
+      server = session ? await fetchProgressRow() : await fetchFileProgress(fileId)
+    } catch {
+      if (!session) return
+    }
+    let data: Record<string, unknown> | null = server
+    if (session) {
+      if (server && typeof server.lastReadAt === 'string') {
+        await session.replica.applyServerProgress(serverProgressToLocal(bookId, fileId, server)).catch(() => false)
+      }
+      data = ((await session.replica.getProgress(fileId).catch(() => null)) as Record<string, unknown> | null) ?? server
+    }
     if (!data) return
     hadSavedPosition =
       normalizeString(data.cfi) !== null ||
@@ -163,12 +209,23 @@ export function useReaderProgress(
       normalizeString(data.koreaderProgress) !== null ||
       (typeof data.percentage === 'number' && data.percentage > 0)
     applyServerProgress(data)
-    knownServerStamp = positionStamp(data)
+    knownServerStamp = server ? positionStamp(server) : 0
     knownNarrationFragment = normalizeString(data.mediaOverlayFragment)
+    if (data.readAtSource === 'device' && typeof data.readAt === 'string') {
+      undeliveredSaves.add(data.readAt)
+      queuedNarrationFragment = data.source === 'narration' ? knownNarrationFragment : null
+    }
+  }
+
+  /** The stored row, whose `lastReadAt` the replica compares; `/reading-progress` leaves that out. */
+  async function fetchProgressRow(): Promise<Record<string, unknown> | null> {
+    const res = await api(`/api/v1/books/files/${fileId}/progress`)
+    return res.ok ? await res.json() : null
   }
 
   function applyServerProgress(data: Record<string, unknown>) {
     cfi.value = normalizeString(data.cfi)
+    ownCfi = cfi.value
     pageNumber.value = normalizePageNumber(data.pageNumber)
     updatePercentage(data.percentage, 0)
     koboLocationSource.value = normalizeString(data.koboLocationSource)
@@ -273,6 +330,40 @@ export function useReaderProgress(
       }
       const safePercentage = updatePercentage(percentage.value)
       const savedFragment = pendingSource.value === 'narration' ? mediaOverlayFragment.value : null
+      const body = {
+        cfi: cfi.value,
+        pageNumber: normalizePageNumber(pageNumber.value),
+        percentage: safePercentage,
+        koboLocationSource: koboLocationSource.value,
+        koboLocationType: koboLocationType.value,
+        koboLocationValue: koboLocationValue.value,
+        koboContentSourceProgressPercent: normalizeNullablePercentage(koboContentSourceProgressPercent.value),
+        koreaderProgress: koreaderProgress.value,
+        positionSeconds: positionSeconds.value,
+        mediaOverlayFragment: mediaOverlayFragment.value,
+        mediaOverlaySectionIndex: mediaOverlaySectionIndex.value,
+        source: pendingSource.value,
+      }
+      const session = currentOfflineSession()
+      if (session) {
+        try {
+          const readAt = new Date().toISOString()
+          await session.replica.recordProgress({ fileId, bookId, ...body, readAt })
+          undeliveredSaves.add(readAt)
+          queuedNarrationFragment = savedFragment
+          ownCfi = body.cfi
+          if (saveOptions.keepalive && navigator.onLine !== false) {
+            void postProgress(safePercentage, true)
+              .then((res) => {
+                if (res.ok) noteOwnWrite(res, savedFragment)
+              })
+              .catch(() => undefined)
+          }
+          return true
+        } catch {
+          // Local storage refused the write; fall back to sending it directly.
+        }
+      }
       const res = await postProgress(safePercentage, saveOptions.keepalive)
       if (res.ok) noteOwnWrite(res, savedFragment)
       else dirty = true
@@ -300,6 +391,9 @@ export function useReaderProgress(
     const stamp = positionStamp(data)
     const serverFragment = normalizeString(data.mediaOverlayFragment)
     if (!serverFragment || serverFragment === fragment) return null
+    // Checked before the delivery is read, so a save landing in between is caught by one or the other.
+    if (serverFragment === queuedNarrationFragment && (await hasQueuedSave())) return null
+    await noteOwnDelivery()
     if (stamp <= knownServerStamp && (knownNarrationFragment === null || serverFragment === knownNarrationFragment)) return null
     const serverSection = typeof data.mediaOverlaySectionIndex === 'number' ? data.mediaOverlaySectionIndex : null
     const [serverAt, savingAt] = await Promise.all([secondsOf(serverFragment, serverSection), secondsOf(fragment, mediaOverlaySectionIndex.value)])
@@ -313,9 +407,21 @@ export function useReaderProgress(
    */
   function noteOwnWrite(res: Response | undefined, narrationFragment: string | null) {
     const date = serverTime(res?.headers?.get?.('Date') ?? null)
-    if (date === null) return
+    if (date !== null) noteOwnWriteAt(date, narrationFragment)
+  }
+
+  function noteOwnWriteAt(date: number, narrationFragment: string | null) {
     knownServerStamp = Math.max(knownServerStamp, date + 1000)
     knownNarrationFragment = narrationFragment
+  }
+
+  /** Learns the server stamp of a save the outbox delivered for this reader, from this tab or another. */
+  async function noteOwnDelivery() {
+    const delivery = await currentOfflineSession()
+      ?.replica.getProgressDelivery(fileId)
+      .catch(() => null)
+    if (!delivery || !undeliveredSaves.delete(delivery.capturedAt)) return
+    if (delivery.serverTime + 1000 >= knownServerStamp) noteOwnWriteAt(delivery.serverTime, delivery.narrationFragment)
   }
 
   function postProgress(safePercentage: number, keepalive = false) {
@@ -348,6 +454,15 @@ export function useReaderProgress(
     )
   }
 
+  /** The server still holds an older place while a save waits in the outbox. */
+  async function hasQueuedSave(): Promise<boolean> {
+    return (
+      (await currentOfflineSession()
+        ?.replica.hasQueuedProgress(fileId)
+        .catch(() => false)) ?? false
+    )
+  }
+
   /**
    * The server's position when another device moved it since this reader last read or wrote it,
    * so a reader left open can offer it instead of saving its old page over it. Nothing is asked
@@ -355,11 +470,15 @@ export function useReaderProgress(
    */
   async function checkForNewerPosition(): Promise<NewerPosition | null> {
     if (!unref(trackingEnabled) || saveTimer || saving || dirty || inFlight) return null
+    if (await hasQueuedSave()) return null
     const data = await fetchFileProgress(fileId)
-    if (!data || saveTimer || saving || dirty || inFlight) return null
+    if (!data || (await hasQueuedSave()) || saveTimer || saving || dirty || inFlight) return null
+    await noteOwnDelivery()
     const stamp = positionStamp(data)
     if (stamp <= knownServerStamp) return null
-    if (normalizeString(data.cfi) === cfi.value && normalizeString(data.mediaOverlayFragment) === mediaOverlayFragment.value) {
+    const serverCfi = normalizeString(data.cfi)
+    const isOwnPlace = serverCfi === cfi.value || (serverCfi !== null && serverCfi === ownCfi)
+    if (isOwnPlace && normalizeString(data.mediaOverlayFragment) === mediaOverlayFragment.value) {
       knownServerStamp = stamp
       knownNarrationFragment = mediaOverlayFragment.value
       return null

@@ -16,6 +16,16 @@ import {
 /** Written by the sync engine: server clock minus device clock, in milliseconds. */
 export const CLOCK_SKEW_META_KEY = 'clockSkewMs'
 
+/** A position the outbox delivered: which local save it was, and what it left on the server. */
+export interface ProgressDelivery {
+  /** `readAt` of the save, as `recordProgress` was given it. */
+  capturedAt: string
+  /** The server's clock when it answered, in milliseconds. */
+  serverTime: number
+  /** The narration marker the save carried; null for a page turn. */
+  narrationFragment: string | null
+}
+
 export type ReplicaChange = { scope: 'progress' | 'annotations' | 'bookmarks'; bookId: number } | { scope: 'outbox' }
 
 type Outboxed<E> = E extends unknown ? Omit<E, 'seq' | 'attempts' | 'sending' | 'lastError'> : never
@@ -230,7 +240,7 @@ export class ReaderReplica {
     return rows.filter((row) => !row.deleted).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   }
 
-  async createBookmark(bookId: number, cfi: string, title: string): Promise<LocalBookmark> {
+  async createBookmark(bookId: number, cfi: string, title: string, bookFileId?: number): Promise<LocalBookmark> {
     const at = nowIso()
     const bookmark: LocalBookmark = {
       clientId: newClientId(),
@@ -239,15 +249,31 @@ export class ReaderReplica {
       bookId,
       cfi,
       title,
+      bookFileId,
       createdAt: at,
       deleted: false,
     }
     await inTransaction(this.db, [STORES.bookmarks, STORES.outbox], 'readwrite', (tx) => {
       tx.objectStore(STORES.bookmarks).put(bookmark)
-      append(tx.objectStore(STORES.outbox), { kind: 'bookmark.create', bookId, clientId: bookmark.clientId, capturedAt: at, cfi, title })
+      append(tx.objectStore(STORES.outbox), { kind: 'bookmark.create', bookId, clientId: bookmark.clientId, capturedAt: at, cfi, title, bookFileId })
     })
     this.notify({ scope: 'bookmarks', bookId }, { scope: 'outbox' })
     return bookmark
+  }
+
+  async updateBookmark(bookId: number, id: number, patch: { title: string; note: string | null }): Promise<LocalBookmark | null> {
+    const updated = await inTransaction(this.db, [STORES.bookmarks, STORES.outbox], 'readwrite', async (tx) => {
+      const store = tx.objectStore(STORES.bookmarks)
+      const rows = (await requestResult(store.index('bookId').getAll(bookId))) as LocalBookmark[]
+      const current = rows.find((row) => row.id === id && !row.deleted)
+      if (!current) return null
+      const next = { ...current, ...patch }
+      store.put(next)
+      append(tx.objectStore(STORES.outbox), { kind: 'bookmark.update', bookId, clientId: current.clientId, capturedAt: nowIso(), patch })
+      return next
+    })
+    if (updated) this.notify({ scope: 'bookmarks', bookId }, { scope: 'outbox' })
+    return updated
   }
 
   async deleteBookmark(bookId: number, id: number): Promise<boolean> {
@@ -278,6 +304,14 @@ export class ReaderReplica {
     return inTransaction(this.db, [STORES.outbox], 'readonly', (tx) =>
       requestResult(tx.objectStore(STORES.outbox).getAll(null, limit) as IDBRequest<OutboxEntry[]>),
     )
+  }
+
+  /** Whether a position for this file is still queued, or on its way with the outcome unknown. */
+  hasQueuedProgress(fileId: number): Promise<boolean> {
+    return inTransaction(this.db, [STORES.outbox], 'readonly', async (tx) => {
+      const entries = (await requestResult(tx.objectStore(STORES.outbox).getAll())) as OutboxEntry[]
+      return entries.some((entry) => entry.kind === 'progress' && entry.fileId === fileId)
+    })
   }
 
   countOutbox(): Promise<number> {
@@ -317,10 +351,11 @@ export class ReaderReplica {
       bookmark?: Partial<LocalBookmark> & { clientId: string }
       removeBookmark?: string
       progress?: LocalProgress
+      delivery?: ProgressDelivery
       dropFollowing?: boolean
     } = {},
   ): Promise<void> {
-    await inTransaction(this.db, [STORES.outbox, STORES.annotations, STORES.bookmarks, STORES.progress], 'readwrite', async (tx) => {
+    await inTransaction(this.db, [STORES.outbox, STORES.annotations, STORES.bookmarks, STORES.progress, STORES.meta], 'readwrite', async (tx) => {
       const outbox = tx.objectStore(STORES.outbox)
       outbox.delete(entry.seq!)
       let remaining = ((await requestResult(outbox.getAll())) as OutboxEntry[]).filter((other) => other.seq !== entry.seq)
@@ -360,6 +395,8 @@ export class ReaderReplica {
       const newerProgressQueued = entry.kind === 'progress' && remaining.some((other) => other.kind === 'progress' && other.fileId === entry.fileId)
       if (effects.progress && !newerProgressQueued)
         tx.objectStore(STORES.progress).put({ ...effects.progress, readAtSource: 'server' } satisfies LocalProgress)
+      if (effects.delivery && entry.kind === 'progress')
+        tx.objectStore(STORES.meta).put({ key: progressDeliveryKey(entry.fileId), value: effects.delivery })
     })
     const changes: ReplicaChange[] = [{ scope: 'outbox' }]
     if (effects.annotation || effects.removeAnnotation) changes.push({ scope: 'annotations', bookId: entry.bookId })
@@ -397,7 +434,15 @@ export class ReaderReplica {
 
   async applyServerBookmarks(
     bookId: number,
-    items: Array<{ id: number; bookId: number; cfi: string | null; title: string; createdAt: string }>,
+    items: Array<{
+      id: number
+      bookId: number
+      cfi: string | null
+      title: string
+      createdAt: string
+      bookFileId?: number | null
+      note?: string | null
+    }>,
   ): Promise<void> {
     await inTransaction(this.db, [STORES.bookmarks, STORES.outbox], 'readwrite', async (tx) => {
       const store = tx.objectStore(STORES.bookmarks)
@@ -417,6 +462,8 @@ export class ReaderReplica {
           bookId,
           cfi: item.cfi,
           title: item.title,
+          bookFileId: item.bookFileId,
+          note: item.note,
           createdAt: item.createdAt,
           deleted: false,
         } satisfies LocalBookmark)
@@ -451,6 +498,11 @@ export class ReaderReplica {
     return applied
   }
 
+  /** The newest save of this file the outbox delivered, from any tab. */
+  async getProgressDelivery(fileId: number): Promise<ProgressDelivery | null> {
+    return (await this.getMeta<ProgressDelivery>(progressDeliveryKey(fileId))) ?? null
+  }
+
   // Meta
 
   async getMeta<T>(key: string): Promise<T | undefined> {
@@ -463,6 +515,10 @@ export class ReaderReplica {
       tx.objectStore(STORES.meta).put({ key, value })
     })
   }
+}
+
+function progressDeliveryKey(fileId: number): string {
+  return `progressDelivery:${fileId}`
 }
 
 function append(outbox: IDBObjectStore, entry: NewOutboxEntry) {
