@@ -316,6 +316,7 @@ if (!isAudioFormat && !isPdfFormat && !isComicFormat) useReaderThemeColor(() => 
 const runningText = useRunningText({
   state,
   mode: activeMode,
+  book: bookMeta,
   chapterLabel: chapterTitle,
   page: sectionPage,
   pages: sectionPages,
@@ -1591,7 +1592,8 @@ onUnmounted(() => {
     <div class="relative isolate flex min-w-0 flex-1 flex-col">
       <ReaderStatusBar :color="shouldApplyStyles && !showSidebar && !showSearch ? activeMode.bg : null" />
       <ReaderHeader
-        :chapterTitle="chapterTitle"
+        :chapterTitle="runningText.toolbarTitle.value.chapter"
+        :seriesTitle="runningText.toolbarTitle.value.series"
         :isBookmarked="bookmarks.isCurrentCfiBookmarked.value"
         :settings-open="showSettings"
         :footerRight="state.footerRight"
