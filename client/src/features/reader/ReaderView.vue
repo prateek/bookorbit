@@ -11,6 +11,7 @@ import { useReaderProgress, type NewerPosition } from './shared/composables/useR
 import { useReadingSession } from './shared/composables/useReadingSession'
 import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
 import { useReaderState } from './epub/composables/useReaderState'
+import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
 import { useSeriesNextBook } from './shared/composables/useSeriesNextBook'
 import { canShowEndCard, isEndCardVisible, useEndCardRequest } from './shared/composables/useEndCardRequest'
@@ -302,6 +303,7 @@ function handleTranslate() {
 }
 
 const initialNavigationPending = ref(true)
+if (!isAudioFormat && !isPdfFormat && !isComicFormat) useReaderThemeColor(() => (shouldApplyStyles.value ? activeMode.value.bg : null))
 const { goBack } = useReaderBack(bookId, () => bookMeta.value)
 const { nextBook, load: loadNextBook } = useSeriesNextBook('epub')
 
@@ -1646,9 +1648,19 @@ onUnmounted(() => {
       </div>
 
       <div class="relative min-h-0 flex-1" :class="{ 'mt-3': isPinned }">
-        <div ref="containerRef" class="absolute inset-0" />
+        <!-- Inset so foliate's own top and bottom lines clear the notch and the home indicator. The pinned header clears the notch itself. -->
+        <div
+          ref="containerRef"
+          class="absolute inset-0 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+          :class="{ 'pt-[env(safe-area-inset-top)]': !isPinned }"
+        />
         <Transition name="bookmark-fade">
-          <div v-if="bookmarks.isCurrentCfiBookmarked.value" class="pointer-events-none absolute start-8 top-0 z-30" aria-hidden="true">
+          <div
+            v-if="bookmarks.isCurrentCfiBookmarked.value"
+            class="pointer-events-none absolute start-8 z-30"
+            :class="isPinned ? 'top-0' : 'top-[env(safe-area-inset-top)]'"
+            aria-hidden="true"
+          >
             <div class="h-14 w-7 bg-primary" style="clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)" />
           </div>
         </Transition>
@@ -1666,7 +1678,7 @@ onUnmounted(() => {
         <div v-if="showTapZones" class="absolute inset-0 z-20 pointer-events-none flex select-none">
           <!-- Floating Exit Button -->
           <button
-            class="absolute top-4 right-4 z-50 px-3.5 py-2 rounded-xl bg-background/90 text-foreground border border-border/80 shadow-lg hover:bg-background pointer-events-auto flex items-center gap-2 text-xs font-semibold cursor-pointer transition-all duration-200 active:scale-95 animate-pulse"
+            class="absolute top-[calc(env(safe-area-inset-top)+1rem)] right-[calc(env(safe-area-inset-right)+1rem)] z-50 px-3.5 py-2 rounded-xl bg-background/90 text-foreground border border-border/80 shadow-lg hover:bg-background pointer-events-auto flex items-center gap-2 text-xs font-semibold cursor-pointer transition-all duration-200 active:scale-95 animate-pulse"
             @click="showTapZones = false"
             title="Close Guide"
           >
