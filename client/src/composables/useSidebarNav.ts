@@ -5,6 +5,7 @@ import {
   Activity,
   BarChart3,
   BookPlus,
+  CloudDownload,
   Highlighter,
   History,
   LayoutDashboard,
@@ -219,6 +220,14 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     }),
     isActive: (route) => routeNameStartsWith(route, 'tools-'),
     permission: ['manage_libraries', 'library_delete_books', 'library_merge_books', 'library_edit_metadata'],
+  },
+  {
+    id: 'downloads',
+    labelKey: 'components.sidebar.downloads',
+    icon: CloudDownload,
+    zone: 'primary',
+    to: { name: 'downloads' },
+    isActive: (route) => route.name === 'downloads',
   },
   {
     id: 'jobs',

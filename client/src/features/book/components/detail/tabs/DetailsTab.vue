@@ -102,6 +102,7 @@ import { useSafeHtml } from '@/features/book/composables/useSafeHtml'
 import { useKoreaderBookProgress } from '@/features/koreader/composables/useKoreaderBookProgress'
 import KoreaderResetHoldNotice from '@/features/koreader/components/KoreaderResetHoldNotice.vue'
 import PersonalRatingStars from '@/features/book/components/PersonalRatingStars.vue'
+import OfflineDownloadButton from '@/features/offline/components/OfflineDownloadButton.vue'
 import { formatCommunityRatingValue } from '@/features/book/lib/community-rating'
 import BookCoverSurface from '@/features/book/components/BookCoverSurface.vue'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
@@ -1764,6 +1765,7 @@ watch(
               </TooltipTrigger>
               <TooltipContent>{{ t('book.detail.details.peek') }}</TooltipContent>
             </Tooltip>
+            <OfflineDownloadButton v-if="primaryFile" :book="book" :file-id="primaryFile.id" :format="primaryFile.format" />
           </div>
 
           <div
