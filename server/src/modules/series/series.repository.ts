@@ -763,7 +763,89 @@ export class SeriesRepository {
     if (params.formats.length === 0) return null;
 
     const libraryFilter = this.buildLibraryFilter(params.libraryIds);
+    const position = await this.findFollowingBooks(params.seriesId, params.bookId, libraryFilter);
+    if (!position) return null;
+    const { kind, follows } = position;
 
+    const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
+
+    const [row] = await this.db
+      .select({
+        bookId: books.id,
+        title: bookMetadata.title,
+        seriesIndex: bookSeriesMemberships.seriesIndex,
+        seriesUnit: bookSeriesMemberships.seriesUnit,
+        seriesVolumeIndex: bookSeriesMemberships.seriesVolumeIndex,
+        fileId: bookFiles.id,
+        format: bookFiles.format,
+        publishedDate: bookMetadata.publishedDate,
+        publishedYear: bookMetadata.publishedYear,
+        publishedDatePrecision: bookMetadata.publishedDatePrecision,
+        issueEndDate: bookMetadata.issueEndDate,
+        issueNumberEnd: bookMetadata.issueNumberEnd,
+        issueLabel: bookMetadata.issueLabel,
+        issueSpecial: bookMetadata.issueSpecial,
+      })
+      .from(books)
+      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id))
+      .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .innerJoin(
+        bookFiles,
+        and(eq(bookFiles.bookId, books.id), eq(bookFiles.role, 'content'), inArray(sql`lower(${bookFiles.format})`, params.formats))!,
+      )
+      .where(and(eq(bookSeriesMemberships.seriesId, params.seriesId), eq(books.status, 'present'), libraryFilter, follows, ...filterClauses))
+      .orderBy(
+        ...(kind === 'periodical'
+          ? magazineIssueOrderBy(bookSeriesMemberships, 'ASC')
+          : seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC')),
+        asc(books.id),
+        sql`(${bookFiles.id} = ${books.primaryFileId}) DESC`,
+        sql`${bookFiles.sortOrder} ASC NULLS LAST`,
+        asc(bookFiles.id),
+      )
+      .limit(1);
+
+    return row ? { ...row, issue: kind === 'periodical' ? toBookIssue(row) : null } : null;
+  }
+
+  /**
+   * How many books after this one in the series the user has not read, among books they can see, with
+   * linked editions counted once. Zero when the book is not in the series or not visible to them.
+   */
+  async countUnreadAfter(params: {
+    seriesId: number;
+    bookId: number;
+    userId: number;
+    libraryIds: number[];
+    contentFilters?: ContentFilterRules;
+  }): Promise<number> {
+    const libraryFilter = this.buildLibraryFilter(params.libraryIds);
+    const position = await this.findFollowingBooks(params.seriesId, params.bookId, libraryFilter);
+    if (!position) return 0;
+
+    const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
+    const [row] = await this.db
+      .select({ unread: sql<number>`count(distinct ${workKeySql(books.id)})::int` })
+      .from(books)
+      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id))
+      .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, params.userId)))
+      .where(
+        and(
+          eq(bookSeriesMemberships.seriesId, params.seriesId),
+          eq(books.status, 'present'),
+          libraryFilter,
+          position.follows,
+          or(isNull(userBookStatus.status), sql`${userBookStatus.status} <> 'read'`),
+          ...filterClauses,
+        ),
+      );
+
+    return row?.unread ?? 0;
+  }
+
+  /** The condition that picks the books read after this one in the series; null when the book is not visible in it. */
+  private async findFollowingBooks(seriesId: number, bookId: number, libraryFilter: ReturnType<SeriesRepository['buildLibraryFilter']>) {
     const [current] = await this.db
       .select({
         seriesIndex: bookSeriesMemberships.seriesIndex,
@@ -777,14 +859,14 @@ export class SeriesRepository {
       .innerJoin(bookSeries, eq(bookSeries.id, bookSeriesMemberships.seriesId))
       .innerJoin(books, eq(books.id, bookSeriesMemberships.bookId))
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
-      .where(and(eq(bookSeriesMemberships.seriesId, params.seriesId), eq(bookSeriesMemberships.bookId, params.bookId), libraryFilter))
+      .where(and(eq(bookSeriesMemberships.seriesId, seriesId), eq(bookSeriesMemberships.bookId, bookId), libraryFilter))
       .limit(1);
 
     if (!current) return null;
 
     // Mirrors the ascending series order, where unindexed books sort after every indexed one:
     // an indexed book can be followed by an unindexed one, an unindexed one only by another.
-    const tieAfter = current.kind === 'periodical' ? gt(books.id, params.bookId) : followsByPublishedDateThenId(current.publishedDate, params.bookId);
+    const tieAfter = current.kind === 'periodical' ? gt(books.id, bookId) : followsByPublishedDateThenId(current.publishedDate, bookId);
     const laterInRun =
       current.seriesIndex === null
         ? and(isNull(bookSeriesMemberships.seriesIndex), tieAfter)!
@@ -815,45 +897,7 @@ export class SeriesRepository {
     const sameClass = seriesUnitClassFilter(bookSeriesMemberships.seriesUnit, seriesUnitClass(current.unit));
     // Unplaced books close the series, so every line ends in them and they lead only to each other.
     const follows = isUnplacedInSeries(current) ? and(unplacedInSeries, tieAfter)! : or(unplacedInSeries, and(sameClass, afterCurrent))!;
-    const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
-
-    const [row] = await this.db
-      .select({
-        bookId: books.id,
-        title: bookMetadata.title,
-        seriesIndex: bookSeriesMemberships.seriesIndex,
-        seriesUnit: bookSeriesMemberships.seriesUnit,
-        seriesVolumeIndex: bookSeriesMemberships.seriesVolumeIndex,
-        fileId: bookFiles.id,
-        format: bookFiles.format,
-        publishedDate: bookMetadata.publishedDate,
-        publishedYear: bookMetadata.publishedYear,
-        publishedDatePrecision: bookMetadata.publishedDatePrecision,
-        issueEndDate: bookMetadata.issueEndDate,
-        issueNumberEnd: bookMetadata.issueNumberEnd,
-        issueLabel: bookMetadata.issueLabel,
-        issueSpecial: bookMetadata.issueSpecial,
-      })
-      .from(books)
-      .innerJoin(bookSeriesMemberships, eq(bookSeriesMemberships.bookId, books.id))
-      .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
-      .innerJoin(
-        bookFiles,
-        and(eq(bookFiles.bookId, books.id), eq(bookFiles.role, 'content'), inArray(sql`lower(${bookFiles.format})`, params.formats))!,
-      )
-      .where(and(eq(bookSeriesMemberships.seriesId, params.seriesId), eq(books.status, 'present'), libraryFilter, follows, ...filterClauses))
-      .orderBy(
-        ...(current.kind === 'periodical'
-          ? magazineIssueOrderBy(bookSeriesMemberships, 'ASC')
-          : seriesReadingOrderBy(bookSeriesMemberships, bookMetadata.publishedDate, 'ASC')),
-        asc(books.id),
-        sql`(${bookFiles.id} = ${books.primaryFileId}) DESC`,
-        sql`${bookFiles.sortOrder} ASC NULLS LAST`,
-        asc(bookFiles.id),
-      )
-      .limit(1);
-
-    return row ? { ...row, issue: current.kind === 'periodical' ? toBookIssue(row) : null } : null;
+    return { kind: current.kind, follows };
   }
 
   private async fetchAuthorsForSeries(
