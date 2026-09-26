@@ -14,7 +14,7 @@ export async function warmReaderEngine(format: string): Promise<void> {
   if (format === 'pdf') {
     tasks.push(
       import('@/features/reader/pdf-v4/PdfV4ReaderView.vue'),
-      import('@embedpdf/pdfium/pdfium.wasm?url').then((wasm) => fetch(wasm.default)),
+      import('@/features/reader/pdf-v4/pdf-engine').then((engine) => engine.prefetchPdfEngine()),
     )
   } else {
     tasks.push(...__FOLIATE_ASSETS__.map((url) => fetch(url)))

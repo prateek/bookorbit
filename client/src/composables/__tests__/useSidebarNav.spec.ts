@@ -90,6 +90,7 @@ describe('sidebar nav registry', () => {
       'statistics',
       'reading-history',
       'achievements',
+      'downloads',
       'authors',
       'series',
       'genres',
@@ -97,10 +98,10 @@ describe('sidebar nav registry', () => {
     ])
   })
 
-  it('places Dashboard, Book Dock, Requests, Tools and Jobs in the primary zone, above the entity sections', () => {
+  it('places Dashboard, Book Dock, Requests, Tools, Downloads and Jobs in the primary zone, above the entity sections', () => {
     const primary = SIDEBAR_NAV_REGISTRY.filter((candidate) => candidate.zone === 'primary').map((candidate) => candidate.id)
 
-    expect(primary).toEqual(['dashboard', 'book-dock', 'book-requests', 'tools', 'jobs'])
+    expect(primary).toEqual(['dashboard', 'book-dock', 'book-requests', 'tools', 'downloads', 'jobs'])
   })
 
   it('shows Jobs to anyone holding a permission that sees jobs, whatever the story-guide switches', () => {
