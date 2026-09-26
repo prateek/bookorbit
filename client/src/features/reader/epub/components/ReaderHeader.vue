@@ -31,6 +31,7 @@ const { t } = useI18n()
 
 const props = defineProps<{
   chapterTitle: string
+  seriesTitle?: string | null
   isBookmarked: boolean
   settingsOpen: boolean
   footerRight: EpubFooterRightItem
@@ -139,7 +140,10 @@ const footerModeTooltip = computed(() => t(`reader.header.footerMode.${props.foo
       </Tooltip>
     </div>
 
-    <p class="min-w-0 flex-1 truncate px-1 text-center font-serif text-sm font-medium text-muted-foreground">{{ chapterTitle }}</p>
+    <div class="flex min-w-0 flex-1 flex-col items-center justify-center px-1 leading-tight">
+      <p v-if="seriesTitle" class="max-w-full truncate text-center text-[11px] text-muted-foreground">{{ seriesTitle }}</p>
+      <p class="max-w-full truncate text-center text-sm font-medium text-foreground">{{ chapterTitle }}</p>
+    </div>
 
     <!-- Right button group -->
     <div class="ms-auto flex shrink-0 items-center gap-0 sm:gap-1">
