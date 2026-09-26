@@ -17,7 +17,7 @@ const lastSection = {
   sectionFractions: [0, 0.2, 0.4, 0.6, 0.8, 1],
   chapterStartFraction: 0.8,
   chapterEndFraction: 1,
-  locationTotal: 100,
+  sectionPages: 10,
 }
 
 function mountFooter(props: Partial<InstanceType<typeof ReaderFooter>['$props']> = {}) {

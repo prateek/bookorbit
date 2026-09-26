@@ -5,7 +5,7 @@ import { ArrowLeft, RotateCw } from '@lucide/vue'
 import { useLocalStorage } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { useFoliate, type RelocateDetail } from './epub/composables/useFoliate'
+import { sectionPagesOf, useFoliate, type RelocateDetail } from './epub/composables/useFoliate'
 import { getSelectionAnchor, type SelectionDetail } from './epub/composables/useFoliateSelection'
 import { useReaderProgress, type NewerPosition } from './shared/composables/useReaderProgress'
 import { useReadingSession } from './shared/composables/useReadingSession'
@@ -166,7 +166,7 @@ const progress = useReaderProgress(bookId, fileId, elapsedMinutes, 0, {
   narrationSeconds: narrationSecondsAt,
   onNarrationMovedBack: handleNarrationMovedBack,
 })
-const { cfi, chapterTitle, sectionIndex, totalSections, fraction, locationTotal, footerMode, cycleFooterMode, updateHeadsFeet } = progress
+const { cfi, chapterTitle, sectionIndex, totalSections, fraction, sectionPages, footerMode, cycleFooterMode, updateHeadsFeet } = progress
 
 const { user } = useAuth()
 const toolbarPinnedByDefault = useLocalStorage(
@@ -796,7 +796,7 @@ async function handlePlayFromCurrentPage() {
 }
 
 function onRelocateHandler(detail: RelocateDetail) {
-  progress.onRelocate(detail, relocationSource)
+  progress.onRelocate(detail, relocationSource, sectionPagesOf(getRenderer()))
   onActivity()
   wakeLock.notifyActivity()
   updateAtBookEnd()
@@ -1940,7 +1940,7 @@ onUnmounted(() => {
         :sectionFractions="sectionFractions"
         :chapterStartFraction="chapterStartFraction"
         :chapterEndFraction="chapterEndFraction"
-        :locationTotal="locationTotal"
+        :sectionPages="sectionPages"
         :navigationLocked="isNavigationLocked"
         :endCardAvailable="endCardAvailable"
         class="transition-all duration-300 motion-reduce:transition-none"
