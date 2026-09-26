@@ -11,6 +11,7 @@ import { useReaderProgress, type NewerPosition } from './shared/composables/useR
 import { useReadingSession } from './shared/composables/useReadingSession'
 import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
 import { useReaderState } from './epub/composables/useReaderState'
+import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
 import { useSeriesNextBook } from './shared/composables/useSeriesNextBook'
 import { primarySeriesId, useReaderBack } from './shared/composables/useReaderBack'
@@ -301,6 +302,7 @@ function handleTranslate() {
 }
 
 const initialNavigationPending = ref(true)
+if (!isAudioFormat && !isPdfFormat && !isComicFormat) useReaderThemeColor(() => (shouldApplyStyles.value ? activeMode.value.bg : null))
 const { goBack } = useReaderBack(bookId, () => bookMeta.value)
 const { nextBook, load: loadNextBook } = useSeriesNextBook('epub')
 const { setStatus } = useBookStatus()
@@ -1626,9 +1628,19 @@ onUnmounted(() => {
       </div>
 
       <div class="relative min-h-0 flex-1" :class="{ 'mt-3': isPinned }">
-        <div ref="containerRef" class="absolute inset-0" />
+        <!-- Inset so foliate's own top and bottom lines clear the notch and the home indicator. The pinned header clears the notch itself. -->
+        <div
+          ref="containerRef"
+          class="absolute inset-0 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+          :class="{ 'pt-[env(safe-area-inset-top)]': !isPinned }"
+        />
         <Transition name="bookmark-fade">
-          <div v-if="bookmarks.isCurrentCfiBookmarked.value" class="pointer-events-none absolute start-8 top-0 z-30" aria-hidden="true">
+          <div
+            v-if="bookmarks.isCurrentCfiBookmarked.value"
+            class="pointer-events-none absolute start-8 z-30"
+            :class="isPinned ? 'top-0' : 'top-[env(safe-area-inset-top)]'"
+            aria-hidden="true"
+          >
             <div class="h-14 w-7 bg-primary" style="clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)" />
           </div>
         </Transition>
