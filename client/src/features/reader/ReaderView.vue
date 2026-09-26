@@ -13,7 +13,7 @@ import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
 import { RUNNING_TEXT_SETTING_KEYS, useReaderState } from './epub/composables/useReaderState'
 import { useRunningText } from './epub/composables/useRunningText'
 import { useReadingPace } from './shared/composables/useReadingPace'
-import { nextFooterRight } from './shared/lib/running-text'
+import { joinFoot, nextFooterRight } from './shared/lib/running-text'
 import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import ReaderStatusBar from './shared/status-bar/ReaderStatusBar.vue'
 import { isIosHomeScreenApp } from './shared/status-bar/home-screen'
@@ -327,6 +327,9 @@ const runningText = useRunningText({
   minutesLeftInChapter: computed(() => (sectionFraction.value !== null ? pace.minutesAtPace(timeSection.value) : null)),
   onFootTap: cycleFooterRight,
 })
+
+const footSummary = computed(() => joinFoot(runningText.text.value))
+const isScrolledText = computed(() => state.value.flow === 'scrolled' && !isFixedLayout.value)
 
 function cycleFooterRight() {
   void applyUpdate({ footerRight: nextFooterRight(state.value.footerRight) })
@@ -1680,11 +1683,15 @@ onUnmounted(() => {
       </div>
 
       <div class="relative min-h-0 flex-1" :class="{ 'mt-3': isPinned }">
-        <!-- Inset so foliate's own top and bottom lines clear the notch and the home indicator. The pinned header clears the notch itself. -->
+        <!-- Inset so foliate's own top and bottom lines clear the notch and the home indicator; a pinned header
+             clears the notch itself, and scrolled text also stops above the strip that stands in for the bottom line. -->
         <div
           ref="containerRef"
-          class="absolute inset-0 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
-          :class="{ 'pt-[var(--reader-top-inset)]': !isPinned }"
+          class="absolute inset-0 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+          :class="[
+            isPinned ? '' : 'pt-[var(--reader-top-inset)]',
+            isScrolledText ? 'pb-[calc(env(safe-area-inset-bottom)+1.75rem)]' : 'pb-[env(safe-area-inset-bottom)]',
+          ]"
         />
         <Transition name="bookmark-fade">
           <div
@@ -1968,6 +1975,8 @@ onUnmounted(() => {
         :chapterStartFraction="chapterStartFraction"
         :chapterEndFraction="chapterEndFraction"
         :sectionPages="sectionPages"
+        :summary="footSummary"
+        :scrolledText="isScrolledText"
         :navigationLocked="isNavigationLocked"
         :endCardAvailable="endCardAvailable"
         class="transition-all duration-300 motion-reduce:transition-none"
