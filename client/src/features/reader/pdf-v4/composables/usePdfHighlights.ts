@@ -30,7 +30,7 @@ function samePage(a: PageRef, b: PageRef) {
  * written into the PDF itself.
  */
 export function usePdfHighlights({ bookId, fileId }: UsePdfHighlightsOptions) {
-  const store = useFileAnnotations(bookId, fileId)
+  const store = useFileAnnotations(bookId, fileId, { offline: true })
   const selection = useSelection()
   const stage = useStage()
   const pages = usePageList()
