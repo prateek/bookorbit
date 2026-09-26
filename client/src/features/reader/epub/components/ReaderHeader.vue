@@ -63,9 +63,10 @@ const { isFullscreen, isFullscreenSupported } = useFullscreen()
 const pageContext = useReaderPageContext()
 const chromeStyle = computed(() => readerChromeThemeStyle(pageContext?.mode.value))
 
-// The settings surface is one panel in two containers: an anchored popover where there
-// is room beside the text, a bottom sheet where the thumb is and the page must stay visible.
-const isCompact = useMediaQuery('(max-width: 639px)')
+// A phone gets the compact bar in either orientation: turned sideways it is wide enough for the
+// desktop controls but still has a phone's height and no keyboard to use them with. The settings
+// surface follows suit: a bottom sheet where the thumb is, an anchored popover elsewhere.
+const isCompact = useMediaQuery('(max-width: 639px), (pointer: coarse) and (max-height: 499px)')
 
 const ttsTooltip = computed(() => {
   if (props.isTtsActive) return props.isMediaOverlay ? t('reader.header.narrationPlaying') : t('reader.header.ttsPlaying')
@@ -112,7 +113,7 @@ const footerModeTooltip = computed(() => t(`reader.header.footerMode.${props.foo
         <TooltipContent>{{ t('reader.header.goBack') }}</TooltipContent>
       </Tooltip>
 
-      <div class="viewer-sep max-sm:hidden" />
+      <div v-if="!isCompact" class="viewer-sep" />
 
       <Tooltip>
         <TooltipTrigger as-child>
@@ -180,18 +181,18 @@ const footerModeTooltip = computed(() => t(`reader.header.footerMode.${props.foo
         <TooltipContent>{{ t('common.search') }}</TooltipContent>
       </Tooltip>
 
-      <Tooltip>
+      <Tooltip v-if="!isCompact">
         <TooltipTrigger as-child>
-          <button class="viewer-btn hidden sm:flex" :aria-label="t('reader.header.cycleFooterMode')" @click="emit('cycleFooterMode')">
+          <button class="viewer-btn" :aria-label="t('reader.header.cycleFooterMode')" @click="emit('cycleFooterMode')">
             <component :is="footerModeIcon" :size="16" />
           </button>
         </TooltipTrigger>
         <TooltipContent>{{ footerModeTooltip }}</TooltipContent>
       </Tooltip>
 
-      <Tooltip>
+      <Tooltip v-if="!isCompact">
         <TooltipTrigger as-child>
-          <button class="viewer-btn hidden sm:flex" :aria-label="t('reader.shortcuts.title')" @click="emit('toggleHelp')">
+          <button class="viewer-btn" :aria-label="t('reader.shortcuts.title')" @click="emit('toggleHelp')">
             <CircleHelp :size="18" />
           </button>
         </TooltipTrigger>
@@ -212,10 +213,10 @@ const footerModeTooltip = computed(() => t(`reader.header.footerMode.${props.foo
         <TooltipContent>{{ isFullscreen ? t('reader.header.exitFullscreen') : t('reader.header.enterFullscreen') }}</TooltipContent>
       </Tooltip>
 
-      <Tooltip>
+      <Tooltip v-if="!isCompact">
         <TooltipTrigger as-child>
           <button
-            class="viewer-btn hidden sm:flex"
+            class="viewer-btn"
             :class="props.showTapZones ? '!bg-muted !text-primary' : ''"
             :aria-label="t('reader.header.toggleTapZones')"
             @click="emit('toggleTapZones')"
@@ -226,10 +227,10 @@ const footerModeTooltip = computed(() => t(`reader.header.footerMode.${props.foo
         <TooltipContent>{{ t('reader.header.showTapZones') }}</TooltipContent>
       </Tooltip>
 
-      <Tooltip>
+      <Tooltip v-if="!isCompact">
         <TooltipTrigger as-child>
           <button
-            class="viewer-btn hidden sm:flex"
+            class="viewer-btn"
             :class="props.isPinned ? '!bg-muted !text-primary' : ''"
             :aria-label="t(props.isPinned ? 'reader.header.unpinToolbar' : 'reader.header.pinToolbar')"
             @click="togglePin"

@@ -14,6 +14,7 @@ import { RUNNING_TEXT_SETTING_KEYS, useReaderState } from './epub/composables/us
 import { useRunningText } from './epub/composables/useRunningText'
 import { useReadingPace } from './shared/composables/useReadingPace'
 import { joinFoot, nextFooterRight } from './shared/lib/running-text'
+import { readerChromeThemeStyle } from './epub/composables/readerPageContext'
 import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
 import { useSeriesNextBook } from './shared/composables/useSeriesNextBook'
@@ -326,6 +327,7 @@ const runningText = useRunningText({
 
 const footSummary = computed(() => joinFoot(runningText.text.value))
 const isScrolledText = computed(() => state.value.flow === 'scrolled' && !isFixedLayout.value)
+const pageChromeStyle = computed(() => readerChromeThemeStyle(activeMode.value))
 
 function cycleFooterRight() {
   void applyUpdate({ footerRight: nextFooterRight(state.value.footerRight) })
@@ -1673,6 +1675,7 @@ onUnmounted(() => {
             v-if="bookmarks.isCurrentCfiBookmarked.value"
             class="pointer-events-none absolute start-8 z-30"
             :class="isPinned ? 'top-0' : 'top-[env(safe-area-inset-top)]'"
+            :style="pageChromeStyle"
             aria-hidden="true"
           >
             <div class="h-14 w-7 bg-primary" style="clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)" />
@@ -1962,7 +1965,8 @@ onUnmounted(() => {
 
       <div
         v-if="showEndCard"
-        class="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+3.5rem)] z-[45] flex justify-center px-3"
+        class="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-[45] flex justify-center px-3"
+        :style="pageChromeStyle"
       >
         <NextChapterCard
           class="pointer-events-auto"
