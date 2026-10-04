@@ -1082,7 +1082,9 @@ onUnmounted(() => {
       :class="headerVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-full pointer-events-none'"
       :style="dockInsetStyle"
     >
-      <div class="h-12 flex items-center gap-1 px-3 bg-background/90 backdrop-blur-md border-b border-border">
+      <div
+        class="h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center gap-1 px-3 bg-background/90 backdrop-blur-md border-b border-border"
+      >
         <button
           class="viewer-btn focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
           :aria-label="t('common.back')"
@@ -1348,7 +1350,7 @@ onUnmounted(() => {
     <!-- ── End of book: next in series ─────────────────────────────────────── -->
     <div
       v-if="showNextBookOverlay && nextBook"
-      class="absolute inset-x-0 bottom-16 z-40 flex justify-center px-3 sm:bottom-20"
+      class="absolute inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-3 sm:bottom-[calc(5rem+env(safe-area-inset-bottom))]"
       :style="dockInsetStyle"
     >
       <NextIssueCard :next-book="nextBook" :auto-advance="canAutoAdvance" @open="openNextBook" />
@@ -1363,7 +1365,9 @@ onUnmounted(() => {
       :class="footerVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-full pointer-events-none'"
       :style="dockInsetStyle"
     >
-      <div class="h-12 sm:h-14 flex items-center gap-1.5 px-2 sm:gap-3 sm:px-4 bg-background/90 backdrop-blur-md border-t border-border">
+      <div
+        class="h-[calc(3rem+env(safe-area-inset-bottom))] sm:h-[calc(3.5rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] flex items-center gap-1.5 px-2 sm:gap-3 sm:px-4 bg-background/90 backdrop-blur-md border-t border-border"
+      >
         <div class="hidden sm:block">
           <Tooltip>
             <TooltipTrigger as-child>
@@ -1442,7 +1446,11 @@ onUnmounted(() => {
       v-if="notesPanelOpen && notesLayout !== 'sheet'"
       :aria-label="t('reader.cbz.notes.title')"
       class="absolute end-0 z-[45] flex w-[352px] max-w-full flex-col border-s border-border bg-card text-card-foreground"
-      :class="notesLayout === 'dock' ? 'inset-y-0' : 'top-12 bottom-12 shadow-2xl sm:bottom-14'"
+      :class="
+        notesLayout === 'dock'
+          ? 'inset-y-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          : 'top-[calc(3rem+env(safe-area-inset-top))] bottom-[calc(3rem+env(safe-area-inset-bottom))] shadow-2xl sm:bottom-[calc(3.5rem+env(safe-area-inset-bottom))]'
+      "
       data-testid="comic-notes-aside"
       @keydown="onNotesPanelKeydown"
     >
