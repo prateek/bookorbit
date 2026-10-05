@@ -1685,6 +1685,7 @@ onUnmounted(() => {
   <div
     v-else
     class="fixed inset-0 flex overflow-hidden"
+    :class="isIosHomeScreen ? '[--reader-top-inset:max(12px,env(safe-area-inset-top))]' : '[--reader-top-inset:env(safe-area-inset-top)]'"
     :style="
       shouldApplyStyles ? { background: activeMode.bg, colorScheme: isDark ? 'dark' : 'light' } : { background: '#ffffff', colorScheme: 'light' }
     "
@@ -1781,13 +1782,13 @@ onUnmounted(() => {
         <div
           ref="containerRef"
           class="absolute inset-0 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
-          :class="[readerBottomPadding, !isPinned && (isIosHomeScreen ? 'pt-[max(12px,env(safe-area-inset-top))]' : 'pt-[env(safe-area-inset-top)]')]"
+          :class="[readerBottomPadding, { 'pt-[var(--reader-top-inset)]': !isPinned }]"
         />
         <Transition name="bookmark-fade">
           <div
             v-if="bookmarks.isCurrentCfiBookmarked.value"
             class="pointer-events-none absolute start-8 z-30"
-            :class="isPinned ? 'top-0' : isIosHomeScreen ? 'top-[max(12px,env(safe-area-inset-top))]' : 'top-[env(safe-area-inset-top)]'"
+            :class="isPinned ? 'top-0' : 'top-[var(--reader-top-inset)]'"
             :style="pageChromeStyle"
             aria-hidden="true"
           >
