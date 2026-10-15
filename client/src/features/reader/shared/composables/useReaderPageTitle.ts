@@ -7,9 +7,10 @@ import { getBookSnapshot } from '@/features/offline/offline-session'
 
 /**
  * Sets the tab title from the book, and hands the reader the record it fetched for that, or the one
- * saved with a download when the server cannot answer.
+ * saved with a download when the server cannot answer. `onSettled` runs once, when the record is known or
+ * known to be unavailable.
  */
-export function useReaderPageTitle(bookId: number): Readonly<Ref<BookDetail | null>> {
+export function useReaderPageTitle(bookId: number, onSettled?: (book: BookDetail | null) => void): Readonly<Ref<BookDetail | null>> {
   const { t } = useI18n()
   const { detail, error, fetch } = useBookDetail()
   const pageTitle = computed(() => {
@@ -26,6 +27,7 @@ export function useReaderPageTitle(bookId: number): Readonly<Ref<BookDetail | nu
   }
 
   usePageTitle(pageTitle)
-  if (Number.isFinite(bookId)) void load()
+  if (Number.isFinite(bookId)) void load().finally(() => onSettled?.(detail.value))
+  else onSettled?.(null)
   return detail
 }
