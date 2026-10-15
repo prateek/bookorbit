@@ -39,15 +39,17 @@ import { useAudioSettings } from './composables/useAudioSettings'
 import { useAudioBookmarks, type AudioBookmark } from './composables/useAudioBookmarks'
 import { useReadingSession } from '../shared/composables/useReadingSession'
 import { useReaderBack } from '../shared/composables/useReaderBack'
+import { trackedReadingQuery, type StartTracking } from '../shared/composables/useReaderTracking'
 import { useFullscreen } from '../shared/composables/useFullscreen'
 
 const { t } = useI18n()
 
-const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean }>()
+const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean; loadsPosition?: boolean; startTracking?: StartTracking }>()
 const route = useRoute()
 const router = useRouter()
 const { coverUrl } = useCoverVersions()
 const trackingEnabled = computed(() => !props.peekMode)
+const loadsPosition = computed(() => trackingEnabled.value || props.loadsPosition)
 
 const detail = ref<BookDetail | null>(null)
 const { goBack } = useReaderBack(props.bookId, () => detail.value)
@@ -79,7 +81,13 @@ const audioFiles = computed<AudiobookManifestAsset[]>(() => manifest.value?.asse
 // ── Progress ──────────────────────────────────────────────────────────────────
 
 const manifestRevision = computed(() => manifest.value?.revision ?? '')
-const progress = useAudioProgress(props.bookId, { trackingEnabled, manifestRevision, assets: audioFiles, onManifestStale: reloadStaleManifest })
+const progress = useAudioProgress(props.bookId, {
+  trackingEnabled,
+  loadsPosition,
+  manifestRevision,
+  assets: audioFiles,
+  onManifestStale: reloadStaleManifest,
+})
 
 async function reloadStaleManifest() {
   try {
@@ -659,8 +667,7 @@ function handleScrubberLeave() {
 }
 
 async function startTrackedReading() {
-  const query = { ...route.query }
-  delete query.mode
+  const query = trackedReadingQuery(route.query, props.startTracking)
   await router.replace({ name: 'reader', params: route.params, query })
   await nextTick()
   const assetId = audioFiles.value[currentFileIndex.value]?.assetId

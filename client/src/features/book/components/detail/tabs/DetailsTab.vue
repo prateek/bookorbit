@@ -38,6 +38,7 @@ import { providerIconPathSafe } from '@/features/book/lib/provider-icons'
 import { createBookProviderLinks, createExternalProviderLinks } from '@/features/book/lib/provider-links'
 import { useMetadataProviderLabels } from '@/features/book/composables/useMetadataProviderLabels'
 import { faceMedium } from '@/features/book/lib/cover-slots'
+import { readerOpenQuery } from '@/features/book/lib/reader-open-query'
 import { readingDateToDateKey } from '@/features/book/lib/reading-date'
 import { readStatusLabel } from '@/features/book/lib/read-status-label'
 import { getProviderColor, providerShortLabel } from '@/lib/provider-colors'
@@ -1375,7 +1376,7 @@ function openBookWithMode(mode?: 'peek') {
   router.push({
     name: 'reader',
     params: { bookId: props.book.id, fileId: primaryFile.value.id },
-    query: mode === 'peek' ? { format: primaryFile.value.format ?? 'epub', mode } : { format: primaryFile.value.format ?? 'epub' },
+    query: readerOpenQuery(primaryFile.value.format, localReadStatus.value, mode),
   })
 }
 
@@ -1393,7 +1394,7 @@ function openBookFile(file: BookDetail['files'][number], mode?: 'peek') {
   router.push({
     name: 'reader',
     params: { bookId: props.book.id, fileId: file.id },
-    query: mode === 'peek' ? { format: file.format ?? 'epub', mode } : { format: file.format ?? 'epub' },
+    query: readerOpenQuery(file.format, localReadStatus.value, mode),
   })
 }
 

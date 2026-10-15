@@ -18,6 +18,7 @@ import { useReaderProgress } from '../shared/composables/useReaderProgress'
 import { useReadingSession } from '../shared/composables/useReadingSession'
 import { useReaderSettings } from '../shared/composables/useReaderSettings'
 import { useReaderBack } from '../shared/composables/useReaderBack'
+import { trackedReadingQuery, type StartTracking } from '../shared/composables/useReaderTracking'
 import PdfReaderContent from './components/PdfReaderContent.vue'
 import NextIssueCard from '../cbz/components/NextIssueCard.vue'
 import { useNextIssue } from './composables/useNextIssue'
@@ -26,10 +27,11 @@ import { pdfStageRules, toStageFlow, toStageRotation, toStageSpread, toStageZoom
 
 const { t } = useI18n()
 
-const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean }>()
+const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean; loadsPosition?: boolean; startTracking?: StartTracking }>()
 const route = useRoute()
 const router = useRouter()
 const trackingEnabled = computed(() => !props.peekMode)
+const loadsPosition = computed(() => trackingEnabled.value || props.loadsPosition)
 
 const bookSettings = useReaderSettings(props.fileId, 'pdf')
 const effectiveSettings = computed(() => bookSettings.effective.value as PdfReaderSettings)
@@ -41,7 +43,7 @@ const { onActivity, elapsedMinutes } = useReadingSession(
   }),
   { trackingEnabled, bookId: props.bookId },
 )
-const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled })
+const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled, loadsPosition })
 
 const { nextIssue, openNextIssue, dismissNextIssue, followPage } = useNextIssue(props.bookId, { enabled: trackingEnabled, beforeOpen: saveNow })
 
@@ -149,8 +151,7 @@ function handleSettingsChange(patch: Partial<PdfReaderSettings>) {
 }
 
 async function handleStartReading() {
-  const query = { ...route.query }
-  delete query.mode
+  const query = trackedReadingQuery(route.query, props.startTracking)
   await router.replace({ name: 'reader', params: route.params, query })
   applyPendingProgress()
   await progress.save()

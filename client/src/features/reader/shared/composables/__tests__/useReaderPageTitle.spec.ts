@@ -81,6 +81,22 @@ describe('useReaderPageTitle', () => {
     expect(mocks.getBookSnapshot).not.toHaveBeenCalled()
   })
 
+  it('reports the record once it is known, or null when neither the server nor a download has it', async () => {
+    const onSettled = vi.fn<(book: BookDetail | null) => void>()
+    mocks.fetchBook.mockImplementationOnce(async () => {
+      mocks.detail.value = { id: 42, title: 'Served' } as BookDetail
+    })
+    useReaderPageTitle(42, onSettled)
+    expect(onSettled).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(onSettled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Served' })))
+
+    onSettled.mockClear()
+    mocks.detail.value = null
+    mocks.error.value = 'Failed to fetch'
+    useReaderPageTitle(42, onSettled)
+    await vi.waitFor(() => expect(onSettled).toHaveBeenCalledExactlyOnceWith(null))
+  })
+
   it('uses the generic book fallback when the route ID is invalid', () => {
     useReaderPageTitle(Number.NaN)
 
