@@ -13,6 +13,12 @@ export function primarySeriesId(book: BookSeriesInfo | null | undefined): number
   return primarySeriesMembership(book ?? null)?.seriesId ?? book?.seriesId ?? null
 }
 
+/** The book's number in the series `primarySeriesId` picks. */
+export function primarySeriesIndex(book: Partial<Pick<BookDetail, 'seriesIndex' | 'seriesMemberships'>> | null | undefined): string | null {
+  const primary = primarySeriesMembership({ seriesMemberships: book?.seriesMemberships ?? [] })
+  return primary ? primary.seriesIndex : (book?.seriesIndex ?? null)
+}
+
 function seriesRow(seriesId: number, bookId: number) {
   return { name: 'series-detail', params: { seriesId }, query: { book: String(bookId) } }
 }
