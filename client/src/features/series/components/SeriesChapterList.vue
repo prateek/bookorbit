@@ -6,10 +6,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { chapterProgressPercent, chapterReadState, type ChapterReadState } from '../lib/series-chapter'
 import { seriesPositionToken } from '../lib/series-unit-label'
 
-defineProps<{
+const props = defineProps<{
   books: BookCard[]
   nextBookId: number | null
   canMarkRead: boolean
+  /** The chapter the reader just left, outlined so the list opens on where the reader was. */
+  anchorBookId?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -39,6 +41,14 @@ function positionOf(book: BookCard): string {
   return book.seriesIndex == null ? '' : seriesPositionToken(t, book.seriesIndex, book.seriesUnit, book.seriesVolumeIndex)
 }
 
+function rowClass(book: BookCard): string[] {
+  return [book.id === props.nextBookId ? 'bg-primary/8' : '', isAnchor(book) ? 'ring-2 ring-inset ring-primary/40' : '']
+}
+
+function isAnchor(book: BookCard): boolean {
+  return props.anchorBookId != null && book.id === props.anchorBookId
+}
+
 function progressOf(book: BookCard): number | null {
   return chapterProgressPercent(book)
 }
@@ -62,7 +72,8 @@ function handleMarkReadUpTo(book: BookCard) {
       v-for="book in books"
       :key="book.id"
       class="flex items-stretch"
-      :class="book.id === nextBookId ? 'bg-primary/8' : ''"
+      :class="rowClass(book)"
+      :aria-current="isAnchor(book) ? 'location' : undefined"
       :data-book-id="book.id"
       data-testid="series-chapter-row"
     >
