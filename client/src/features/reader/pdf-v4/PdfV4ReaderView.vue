@@ -27,10 +27,11 @@ import { pdfStageRules, toStageFlow, toStageRotation, toStageSpread, toStageZoom
 
 const { t } = useI18n()
 
-const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean; startTracking?: StartTracking }>()
+const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean; loadsPosition?: boolean; startTracking?: StartTracking }>()
 const route = useRoute()
 const router = useRouter()
 const trackingEnabled = computed(() => !props.peekMode)
+const loadsPosition = computed(() => trackingEnabled.value || props.loadsPosition)
 
 const bookSettings = useReaderSettings(props.fileId, 'pdf')
 const effectiveSettings = computed(() => bookSettings.effective.value as PdfReaderSettings)
@@ -42,7 +43,7 @@ const { onActivity, elapsedMinutes } = useReadingSession(
   }),
   { trackingEnabled, bookId: props.bookId },
 )
-const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled })
+const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled, loadsPosition })
 
 const { nextIssue, openNextIssue, dismissNextIssue, followPage } = useNextIssue(props.bookId, { enabled: trackingEnabled, beforeOpen: saveNow })
 

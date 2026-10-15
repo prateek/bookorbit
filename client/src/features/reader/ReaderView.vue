@@ -101,8 +101,8 @@ const isComicFormat = fileFormat === 'cbz' || fileFormat === 'cbr' || fileFormat
 // PDF, comic and audiobook files open in their own readers, which own their lifecycle and their keys.
 const isSpecializedReader = isAudioFormat || isPdfFormat || isComicFormat
 const pageImageSource = isDjvuFormat ? 'djvu' : 'cbz'
-const tracking = useReaderTracking(readerModeOf(route.query.mode))
-const { trackingEnabled, peeking, resolved: trackingResolved } = tracking
+const tracking = useReaderTracking(readerModeOf(route.query.mode), { entryPath: route.path })
+const { trackingEnabled, peeking, loadsPosition, resolved: trackingResolved } = tracking
 // Specialized readers load their saved position as they mount, so they mount once this has settled.
 let settleReadStatus: (status: ReadStatus | null | undefined) => void = () => {}
 tracking.resolveFrom(
@@ -181,6 +181,7 @@ const progress = useReaderProgress(bookId, fileId, elapsedMinutes, 0, {
   trackingEnabled,
   narrationSeconds: narrationSecondsAt,
   onNarrationMovedBack: handleNarrationMovedBack,
+  loadsPosition,
 })
 const { cfi, chapterTitle, sectionIndex, totalSections, fraction, sectionPage, sectionPages, sectionFraction, timeSection } = progress
 const pace = useReadingPace()
@@ -1649,16 +1650,31 @@ onUnmounted(() => {
     <div class="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
     <p class="text-sm text-muted-foreground">{{ t('reader.loadingBook') }}</p>
   </div>
-  <PdfV4ReaderView v-else-if="isPdfFormat" :bookId="bookId" :fileId="fileId" :peek-mode="peeking" :start-tracking="tracking.startTracking" />
+  <PdfV4ReaderView
+    v-else-if="isPdfFormat"
+    :bookId="bookId"
+    :fileId="fileId"
+    :peek-mode="peeking"
+    :loads-position="loadsPosition"
+    :start-tracking="tracking.startTracking"
+  />
   <CbzReaderView
     :source="pageImageSource"
     v-else-if="isComicFormat"
     :bookId="bookId"
     :fileId="fileId"
     :peek-mode="peeking"
+    :loads-position="loadsPosition"
     :start-tracking="tracking.startTracking"
   />
-  <AudiobookReaderView v-else-if="isAudioFormat" :bookId="bookId" :fileId="fileId" :peek-mode="peeking" :start-tracking="tracking.startTracking" />
+  <AudiobookReaderView
+    v-else-if="isAudioFormat"
+    :bookId="bookId"
+    :fileId="fileId"
+    :peek-mode="peeking"
+    :loads-position="loadsPosition"
+    :start-tracking="tracking.startTracking"
+  />
   <div
     v-else
     class="fixed inset-0 flex overflow-hidden"

@@ -57,10 +57,18 @@ const NOTES_OPEN_KEY = 'reader:cbz:notesOpen'
 
 const { t } = useI18n()
 
-const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean; source?: 'cbz' | 'djvu'; startTracking?: StartTracking }>()
+const props = defineProps<{
+  bookId: number
+  fileId: number
+  peekMode?: boolean
+  loadsPosition?: boolean
+  source?: 'cbz' | 'djvu'
+  startTracking?: StartTracking
+}>()
 const route = useRoute()
 const router = useRouter()
 const trackingEnabled = computed(() => !props.peekMode)
+const loadsPosition = computed(() => trackingEnabled.value || props.loadsPosition)
 
 const { headerVisible, footerVisible, isPinned, handleMiddleTap, togglePinned, showHeader, showFooter, setVisibilityLock } = useVisibility()
 const { isFullscreen, toggleFullscreen } = useFullscreen()
@@ -73,7 +81,7 @@ const { onActivity, elapsedMinutes } = useReadingSession(
   }),
   { trackingEnabled },
 )
-const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled })
+const progress = useReaderProgress(props.bookId, props.fileId, elapsedMinutes, 0, { trackingEnabled, loadsPosition })
 const { pageCount, bookTitle, seriesId, isIssue, loading, error, pageUrl, thumbnailUrl, load } = useCbz(
   props.fileId,
   props.bookId,
