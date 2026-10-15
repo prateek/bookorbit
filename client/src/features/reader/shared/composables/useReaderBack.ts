@@ -11,6 +11,12 @@ export function primarySeriesId(book: BookSeriesInfo | null | undefined): number
   return primarySeriesMembership(book ?? null)?.seriesId ?? book?.seriesId ?? null
 }
 
+/** The book's number in the series `primarySeriesId` picks. */
+export function primarySeriesIndex(book: Partial<Pick<BookDetail, 'seriesIndex' | 'seriesMemberships'>> | null | undefined): string | null {
+  const primary = primarySeriesMembership({ seriesMemberships: book?.seriesMemberships ?? [] })
+  return primary ? primary.seriesIndex : (book?.seriesIndex ?? null)
+}
+
 /** Where the reader's back arrow leads when going back is not enough: the book's row on its series page. */
 export function resolveReaderBackTarget(bookId: number, book: BookSeriesInfo | null | undefined): RouteLocationRaw {
   const seriesId = primarySeriesId(book)
