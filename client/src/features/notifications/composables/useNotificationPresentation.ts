@@ -12,6 +12,7 @@ import {
 import { dockDigestNotificationCopy } from '@/features/book-dock/lib/dock-digest-notification-copy'
 import { bulkRunNotificationCopy } from '@/features/jobs/lib/bulk-run-notification-copy'
 import { requestNotificationCopy } from '@/features/book-requests/requestNotificationCopy'
+import { newBooksNotificationCopy } from '@/features/push/lib/new-books-notification-copy'
 import { readAloudNotificationCopy } from '@/features/read-aloud/lib/read-aloud'
 import { storyGuideNotificationCopy } from '@/features/story-guide/lib/story-guide-notification-copy'
 import { NOTIFICATION_CATEGORY_ICONS } from '../lib/notification-category-groups'
@@ -71,6 +72,7 @@ export function notificationCopy(
   te: (key: string) => boolean,
 ): { title: string; message: string | null } {
   return (
+    newBooksNotificationCopy(item, t) ??
     readAloudNotificationCopy(item, t, te) ??
     bulkRunNotificationCopy(item, t, te) ??
     storyGuideNotificationCopy(item, t) ??
