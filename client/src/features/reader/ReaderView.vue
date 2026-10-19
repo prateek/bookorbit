@@ -3,10 +3,11 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft, RotateCw } from '@lucide/vue'
 import { useLocalStorage } from '@vueuse/core'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { sectionPagesOf, useFoliate, type RelocateDetail } from './epub/composables/useFoliate'
 import { getSelectionAnchor, type SelectionDetail } from './epub/composables/useFoliateSelection'
+import { flushProgressBeforeNavigation } from './shared/lib/bounded-progress-flush'
 import { useReaderProgress, type NewerPosition } from './shared/composables/useReaderProgress'
 import { useReadingSession } from './shared/composables/useReadingSession'
 import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
@@ -1631,6 +1632,13 @@ watch(
     }
   },
 )
+
+onBeforeRouteLeave(async () => {
+  if (!isSpecializedReader) await flushProgressBeforeNavigation(progress.flush)
+})
+onBeforeRouteUpdate(async () => {
+  if (!isSpecializedReader) await flushProgressBeforeNavigation(progress.flush)
+})
 
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleReaderReturn)

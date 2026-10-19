@@ -14,6 +14,7 @@ const request = { requestId: 7, bookTitle: 'Dune' }
 
 /** What the server stores with each type. A new type has to be added here, which is the point. */
 const STORED: Record<NotificationType, Record<string, unknown>> = {
+  new_books: { bookIds: [1, 2], seriesId: null },
   scan_completed: { addedCount: 12, updatedCount: 3, missingCount: 0 },
   scan_failed: { libraryId: 1, jobId: 2 },
   books_unavailable: { count: 2 },

@@ -453,5 +453,18 @@
     "allowDefault": false,
     "useGuards": [],
     "apiKey": "write"
+  },
+  {
+    "file": "server/src/modules/push/new-arrivals.controller.ts",
+    "className": "NewArrivalsController",
+    "methodName": "page",
+    "httpMethod": "GET",
+    "path": "/push/arrivals/:token",
+    "permissions": ["Permission.NotificationAccess", "Permission.DemoRestricted"],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "read"
   }
 ]

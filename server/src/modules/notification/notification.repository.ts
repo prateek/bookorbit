@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, desc, eq, inArray, lt, notInArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, inArray, lt, ne, notInArray, sql, type SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { NOTIFICATION_TYPE_META, NotificationType, isProblemSeverity } from '@bookorbit/types';
@@ -10,6 +10,8 @@ import type { NewNotification, Notification } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
 
+/** A dismissed new-books entry keeps its row, because the push that announced it still opens its arrivals snapshot. */
+const visibleNotificationCondition = sql`(${notifications.type} <> ${NotificationType.NewBooks} OR COALESCE(${notifications.meta}->>'dismissed', 'false') <> 'true')`;
 const BOOK_REQUEST_NOTIFICATION_TYPES = Object.values(NotificationType).filter((type) => NOTIFICATION_TYPE_META[type]?.category === 'bookRequests');
 const PROBLEM_NOTIFICATION_TYPES = Object.values(NotificationType).filter((type) => isProblemSeverity(NOTIFICATION_TYPE_META[type].severity));
 
@@ -70,10 +72,13 @@ export class NotificationRepository {
     const attentionCondition = needsAttention
       ? and(eq(notifications.read, false), inArray(notifications.type, PROBLEM_NOTIFICATION_TYPES))
       : undefined;
-    const condition = and(eq(notifications.userId, userId), requestCondition, attentionCondition);
+    const condition = and(eq(notifications.userId, userId), visibleNotificationCondition, requestCondition, attentionCondition);
     const [items, [{ value: total }]] = await Promise.all([
       this.db
-        .select()
+        .select({
+          ...getTableColumns(notifications),
+          meta: sql<unknown>`CASE WHEN ${notifications.type} = ${NotificationType.NewBooks} THEN NULL ELSE ${notifications.meta} END`,
+        })
         .from(notifications)
         .where(condition)
         .orderBy(desc(notifications.updatedAt), desc(notifications.id))
@@ -84,12 +89,37 @@ export class NotificationRepository {
     return { items, total };
   }
 
+  async findArrival(userId: number, token: string, limit: number, offset: number) {
+    const [row] = await this.db
+      .select({
+        title: notifications.title,
+        message: notifications.message,
+        total: sql<number>`jsonb_array_length(${notifications.meta}->'bookIds')`,
+        seriesId: sql<number | null>`(${notifications.meta}->>'seriesId')::integer`,
+        bookIds: sql<number[]>`ARRAY(
+          SELECT value::integer
+          FROM jsonb_array_elements_text(${notifications.meta}->'bookIds') WITH ORDINALITY AS entries(value, position)
+          ORDER BY position LIMIT ${limit} OFFSET ${offset}
+        )`,
+      })
+      .from(notifications)
+      .where(
+        and(
+          eq(notifications.userId, userId),
+          eq(notifications.type, NotificationType.NewBooks),
+          eq(notifications.actionUrl, `/new-arrivals/${token}`),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
   async countUnread(userId: number): Promise<number> {
     const requestCondition = await this.requestVisibilityCondition(userId);
     const [{ value }] = await this.db
       .select({ value: count() })
       .from(notifications)
-      .where(and(eq(notifications.userId, userId), eq(notifications.read, false), requestCondition));
+      .where(and(eq(notifications.userId, userId), eq(notifications.read, false), visibleNotificationCondition, requestCondition));
     return value;
   }
 
@@ -113,13 +143,27 @@ export class NotificationRepository {
     const result = await this.db
       .update(notifications)
       .set({ read: true, updatedAt: sql`${notifications.updatedAt}` })
-      .where(and(eq(notifications.userId, userId), eq(notifications.read, false), requestCondition));
+      .where(and(eq(notifications.userId, userId), eq(notifications.read, false), visibleNotificationCondition, requestCondition));
     return result.rowCount ?? 0;
   }
 
   async deleteOne(id: number, userId: number): Promise<boolean> {
-    const result = await this.db.delete(notifications).where(and(eq(notifications.id, id), eq(notifications.userId, userId)));
-    return (result.rowCount ?? 0) > 0;
+    return (await this.dismissWhere(and(eq(notifications.id, id), eq(notifications.userId, userId), visibleNotificationCondition))) > 0;
+  }
+
+  private async dismissWhere(condition: SQL | undefined): Promise<number> {
+    return this.db.transaction(async (tx) => {
+      const retained = await tx
+        .update(notifications)
+        .set({
+          read: true,
+          meta: sql`jsonb_set(${notifications.meta}, '{dismissed}', 'true'::jsonb)`,
+          updatedAt: sql`${notifications.updatedAt}`,
+        })
+        .where(and(condition, eq(notifications.type, NotificationType.NewBooks)));
+      const deleted = await tx.delete(notifications).where(and(condition, ne(notifications.type, NotificationType.NewBooks)));
+      return (retained.rowCount ?? 0) + (deleted.rowCount ?? 0);
+    });
   }
 
   async deleteAllForUser(userId: number, { readOnly, updatedThrough }: NotificationClearFilter = {}): Promise<number> {
@@ -127,8 +171,7 @@ export class NotificationRepository {
     // Stored times carry microseconds and the one sent back is cut to milliseconds, hence the extra one.
     const seenCondition = updatedThrough ? lt(notifications.updatedAt, new Date(updatedThrough.getTime() + 1)) : undefined;
     const readCondition = readOnly ? eq(notifications.read, true) : undefined;
-    const result = await this.db.delete(notifications).where(and(eq(notifications.userId, userId), requestCondition, readCondition, seenCondition));
-    return result.rowCount ?? 0;
+    return this.dismissWhere(and(eq(notifications.userId, userId), visibleNotificationCondition, requestCondition, readCondition, seenCondition));
   }
 
   async deleteOlderThan(date: Date, batchSize = 1_000): Promise<{ deleted: number; userIds: number[] }> {
