@@ -1,13 +1,13 @@
 {
-  "totalRoutes": 803,
+  "totalRoutes": 813,
   "byPermission": {
     "(none)": 300,
     "Permission.ManageMetadataConfig": 50,
     "Permission.EmailSend": 34,
     "Permission.LibraryEditMetadata": 71,
     "Permission.BookDockAccess": 19,
-    "Permission.ManageAppSettings": 96,
-    "Permission.ManageLibraries": 36,
+    "Permission.ManageAppSettings": 99,
+    "Permission.ManageLibraries": 46,
     "Permission.ManageUsers": 23,
     "Permission.ManageEmail": 8,
     "Permission.KoboSync": 13,
