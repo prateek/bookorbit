@@ -12,6 +12,7 @@
 - Fold a fix into the commit it fixes with `git commit --fixup=<sha>` and `git rebase --autosquash <base>`, then push the rewritten branch with `git push --force-with-lease`.
 - A schema change and its generated migration share one commit; see [Migrations](#migrations).
 - Work happens on topic branches off `downstream` (`prateek/<short-description>`), and PRs open against `downstream` on this fork. Nothing goes to `bookorbit/bookorbit` unless Prateek asks for that change to be sent; see [Send a change upstream](#send-a-change-upstream).
+- Land a PR with `gh pr merge <number> --rebase --match-head-commit <sha>` once the Fork workflow passes on that commit. A merge commit would break the linear stack that a sync rebases, and `land.sh` refuses one. Landing on `downstream` deploys nothing; only a [release](#cut-a-release) does.
 
 ## Write changes that rebase
 
@@ -25,18 +26,58 @@ Every line we change in an upstream file is a conflict at the next release, and 
 - One commit is one logical change with its tests, buildable on its own, in an order where each commit stands on the ones before it: libraries first, then wiring, then the surface that uses them. When several commits touch one file, stage each commit's hunks separately (`git add -p`) so a shared file such as `client/src/main.ts` carries only that commit's seam. Write the body as the paragraph an upstream PR could reuse: what changed, why, and what stays out.
 - A change that only makes sense here (CI, this file, agent guidance, deploy config) uses the `fork` scope; everything else is written as if upstream will review it.
 
+## Sync with upstream
+
+A sync rebases `downstream` onto upstream's newest release tag, on a branch, with a PR that carries the review. Sync each release as it ships: the longer the wait, the more upstream has rebuilt under our commits, and the more ships to production at once. `scripts/fork/upstream-status.sh` reports whether a release is waiting and how many files would conflict.
+
+A clone needs the `upstream` remote (`git remote add upstream https://github.com/bookorbit/bookorbit.git`) and `git config rerere.enabled true`. rerere keeps conflict resolutions per clone and replays them in later rebases. The examples below use `v3.14.0`.
+
+1. Run `scripts/fork/upstream-status.sh`; it also fetches upstream's tags. To ship upstream fixes that no release carries yet, use `upstream/main` as the base and keep the newest release's version in the tag.
+2. Branch from `downstream` and note its commit, which landing needs: `git switch --no-track -c prateek/sync-v3.14.0 origin/downstream && git rev-parse HEAD`. CI recognizes a sync by the `prateek/sync-` prefix. Copy the scripts out with `cp -R scripts/fork/. /tmp/bookorbit-fork`: the rebase takes them out of the working tree until it replays the commit that adds them.
+3. Run `git -c merge.conflictStyle=zdiff3 rebase v3.14.0` and, once it stops for the first time, `pnpm install`. At each stop:
+   - Review every resolution rerere replays against upstream's current code.
+   - Keep our behavior, rebuilt on what upstream has now. Drop a commit only when upstream ships the same thing, and record it for the PR.
+   - When the commit adds a migration, follow [Migrations](#migrations).
+   - When `route-inventory/manifest.json` conflicts, resolve the `routes-*.json` chunks, take either side of the manifest, and run `node /tmp/bookorbit-fork/recount-routes.mjs`.
+   - Check the packages the commit touches (type check, lint, and the nearby tests), so a mistake is fixed in the commit that owns it.
+
+   Done when `git log --oneline v3.14.0..HEAD` lists exactly our commits.
+
+4. If either side changed the schema or added a migration, run the [upgrade check](#check-the-upgrade) against a recent production backup.
+5. Push the branch. The Fork workflow runs the checks, builds the image and starts it, and runs upstream's end-to-end suites. A suite that fails on a [deliberate difference](#deliberate-differences) needs its assertion updated in the commit that owns the behavior; any other failure is a bug in the rebase until shown otherwise. Three upstream tests are known to fail now and then: `scanner-file-operations`, when the file watcher misses a rename under load; `metadata-cache`, in "clears one provider and then everything", when the background sweep that the test before it started deletes its rows; and the server unit test `cover-slot-reconciler`, which runs real ffmpeg. For those, confirm from the log that it is the same failure, then rerun it on the same commit with `gh run rerun <run-id> --failed`.
+6. Open a PR against `downstream` that lists the dropped commits, the commits whose behavior changed, the upgrade check's result, and the commit from step 2. GitHub reports conflicts and offers a merge button because the branch rewrites `downstream`; never use the button. Review our changes with `git range-diff <old-base>..<old-downstream> v3.14.0..<branch>`.
+7. Have someone who did not do the rebase review the range-diff for our behavior lost in the merge. Then run the built image against the upgraded backup copy, with the container restrictions production uses, and at phone and desktop widths sign in, open the dashboard and statistics, check that the reader opens a book at its saved place and saves a new one, and open the screens with the most conflicts. Tests written for either side alone can all pass while the combination is wrong.
+
+Land other PRs before a sync starts or after it lands. If `downstream` moves in between, rebase the new commits onto the sync branch.
+
+### Land a sync
+
+`scripts/fork/land.sh sync <branch> <old-downstream-commit>` checks that `downstream` is still at that commit, that the branch is a linear stack on an upstream release, and that the Fork workflow passed on its exact head, end-to-end suites included. It then prints the push that points `downstream` at the branch and `main` at `upstream/main`. Repeat it with `--push` to land. Done when the Fork workflow passes on `downstream` and `gh workflow list -R prateek/bookorbit` shows only Fork, since the new `main` can bring workflow files that start out active. GitHub marks the PR merged by itself.
+
+Branches cut from the old `downstream` need `git rebase --onto origin/downstream <old-downstream-commit>`.
+
 ## Cut a release
 
-A release is `downstream` rebased onto the newest upstream release tag and tagged `v<upstream-version>-prateek.<n>`, where `<n>` starts at 1 for each upstream version and increments for each later release on the same one.
+A release tags `downstream` as `v<upstream-version>-prateek.<n>`, where `<n>` starts at 1 for each upstream version and increments for each later release on the same one.
 
-A clone needs the `upstream` remote (`git remote add upstream https://github.com/bookorbit/bookorbit.git`) and `git config rerere.enabled true`. rerere keeps conflict resolutions per clone and replays them in later rebases.
+1. Run `scripts/fork/land.sh release`, which checks that the Fork workflow passed on `downstream` and prints the next tag. Repeat it with `--push`. **Pushing the tag deploys to production.** Done when the Fork workflow's run summary shows the published `ghcr.io/prateek/bookorbit:<version>@sha256:...` reference, which `ghcr.io/prateek/bookorbit:release` now also points to.
+2. Watch the deploy as the infra runbook's Deploys section describes (`hosts/prateek-books/README.md` in `prateek/infra`): prateek-books' reconcile timer picks up the newest release once `release` points at it, pins it by digest behind a database dump, and reverts it if it fails its health checks. Done when the reconcile journal shows `deployed reader <version>`. The app refuses to start with a migration missing, so a healthy deploy has applied them all.
+3. Publish the release notes with `gh release create <tag> -R prateek/bookorbit --verify-tag --latest --title 'BookOrbit <version>' --notes-file <file>`: what upstream's version brings, what changed in our commits, and which migrations cannot be undone by going back to the old image. Comment on the sync PR with a link to the release.
 
-1. Sync the mirror with `gh repo sync prateek/bookorbit --branch main --force`, naming `main` every time: the command hard-resets whichever branch it targets. Done when `origin/main` matches `upstream/main`. When upstream has rewritten history, `gh repo sync` merges instead; point the mirror at upstream directly with `gh api -X PATCH repos/prateek/bookorbit/git/refs/heads/main -f sha=$(git rev-parse upstream/main) -F force=true`.
-2. Run `git fetch upstream --tags` and pick the newest upstream release tag, for example `v3.1.0`. To ship upstream fixes that no release carries yet, use `upstream/main` as the base and keep the newest release's version in the tag.
-3. On `downstream`, run `git rebase v3.1.0` and review each resolution rerere replays. If upstream added migrations since the old base, complete [Migrations](#migrations) before moving on. Done when `git log --oneline v3.1.0..downstream` lists exactly our commits.
-4. Push with `git push --force-with-lease origin downstream`. Done when the Fork workflow's checks pass on that commit.
-5. Tag `v3.1.0-prateek.1` on `downstream` and push the tag. Done when the Fork workflow's run summary shows the published `ghcr.io/prateek/bookorbit:3.1.0-prateek.1@sha256:...` reference, which `ghcr.io/prateek/bookorbit:release` now also points to.
-6. Deploy with the infra runbook's Deploys section (`hosts/prateek-books/README.md` in `prateek/infra`): prateek-books' reconcile timer picks up the newest release once `release` points at it, pins it by digest behind a database dump, and reverts it if it fails its health checks. Done when the reconcile journal shows `deployed reader <version>` and the [skipped-migration check](#skipped-migration-check) prints nothing.
+Before starting a library scan on production, check the files that have reading progress. A scan rehashes a file whose size or modification time differs from its `book_files` row, which is also what a copy or restore that changes modification times leads to. When the new hash differs from `file_hash`, the scan treats the file as replaced and clears its exact reading position, keeping the percentage and the last-read time. So compare size, `mtime` and hash for those files first; `file_hash` is KOReader's partial MD5 (`server/src/common/utils/file-hash.utils.ts`), which `md5sum` never matches. A release does not start a scan by itself.
+
+Landing and tagging run from a clone with Prateek's credentials. The Actions token cannot push upstream's changes to workflow files, and a tag it pushes starts no workflow.
+
+## Deliberate differences
+
+Upstream's tests and later refactors contradict these on purpose. Keep our behavior through a sync:
+
+- Recently Added folds a series into one entry. Magazine issues follow upstream's rule.
+- The Random shelf skips unnumbered chapters of a numbered series.
+- The next-book lookup also returns `unreadAfter`.
+- A library can count each series as one book (`count_series_as_one_book`). Upstream's newer queries do not know the setting, so at each sync search what upstream added for counts of finished books and apply it there.
+- EPUB resources are served `private, no-cache`.
+- `reading_sessions.book_file_id` is `ON DELETE SET NULL`, because production has already run that migration; upstream cascades. Deleting a file deletes the sessions that must go with it in code.
 
 ## Migrations
 
@@ -48,13 +89,27 @@ drizzle's own migrator applies a journal entry only when its `when` is newer tha
 
 Once production has run one of our migrations, it is append-only: fix it with a new migration. Our migrations share a commit with their schema change.
 
-When a rebase brings in upstream migrations:
+When a rebase stops on a commit that adds a migration, resolve `server/src/db/schema`, build the shared types (`pnpm --filter @bookorbit/types build`), and run the copy of `scripts/fork` made before the rebase:
 
-1. Order the journal: resolve `server/src/db/migrations/meta/_journal.json` with upstream's entries first and ours after, renumbering ours (`idx`, `tag`, and the SQL file names).
-2. Keep the journal increasing: if an incoming upstream `when` is newer than ours, set ours to the newest upstream `when` plus 1, 2, 3 ms and so on, keeping their order. Upstream's `server/src/db/migration-journal.test.ts` checks this. The hashes do not change, so production only re-stamps its rows.
-3. Rebuild our snapshots in an isolated copy of the schema and migration metadata. Start from upstream's final snapshot, then introduce each fork migration's schema changes in journal order and run Drizzle Kit to generate its snapshot. Copy the generated snapshots back under their renumbered migration prefixes; keep the already-applied SQL unchanged. Every journal entry needs its own snapshot, with the previous snapshot's ID as `prevId`. Build shared types first (`pnpm --filter @bookorbit/types build`). Done when `pnpm db:generate verify` in `server/` reports no schema changes and the migration-journal test passes.
+```sh
+node /tmp/bookorbit-fork/renumber-migration.mjs
+```
 
-When upstream moves to a drizzle version that applies migrations by name, drop `applyOutOfOrderMigrations` and step 2.
+It puts our migration after the last one on the new base, with the next number, a `when` that keeps the journal increasing, and a snapshot that Drizzle Kit generates from the resolved schema. The SQL stays byte-identical, so its hash does too and production only re-stamps the row. If the resolved schema would generate different SQL, the script prints the difference and stops: production already ran the original, so fix the schema. Pass `--custom` for a migration that changes only data.
+
+After the rebase, `pnpm db:generate verify` in `server/` must report no schema changes, and `server/src/db/migration-journal.test.ts` must pass.
+
+When upstream moves to a drizzle version that applies migrations by name, drop `applyOutOfOrderMigrations` and the `when` adjustment in `renumber-migration.mjs`.
+
+### Check the upgrade
+
+CI only migrates an empty database. To prove the upgrade production will run, restore a recent backup into a throwaway container (Docker must be running) and migrate it from the deployed release:
+
+```sh
+scripts/fork/check-migrations.sh <backup>/bookorbit.dump
+```
+
+It fails when a migration is missing, a second run changes the ledger, a table's row count changes, a dropped table held rows, or the schema differs from a fresh database. An upstream migration that moves data can change a row count legitimately; confirm it from the SQL and say so in the PR. Empty tables prove nothing, so give the ones our migrations created a few rows with `SEED_SQL=<file.sql>`. Backups are private: keep them and anything read from them out of the repo and the PR.
 
 ### Skipped-migration check
 
@@ -70,11 +125,26 @@ Each printed line is a migration production never applied.
 
 ## Send a change upstream
 
+Upstream closes a PR whose approach a maintainer has not approved in an issue first, and asks for a description and a demo video made by a person (`.github/pull_request_template.md`), so Prateek has to do that part.
+
 Cherry-pick the upstreamable commit onto upstream `main` in a branch named `BO-<issue>-<short-description>` (upstream CI enforces the name and checks that the issue exists), then open the PR against `bookorbit/bookorbit`. Once upstream merges it, the next rebase drops our copy or stops on a conflict that upstream's version settles.
 
 ## GitHub Actions
 
-`.github/workflows/fork.yml` is the fork's only active workflow. It checks pushes and PRs to `downstream`, publishes images from `v*-prateek.*` tags, and builds an unpublished image on a manual run. Before any push, the image job starts the built image against an empty PostgreSQL and fails unless every migration applies and `/api/v1/health` answers. Every image carries `org.opencontainers.image.revision` set to the commit it was built from, the tagged commit for a release, so a host can check that `release` came from the tag it expects. Each push to `downstream` also disables every other workflow, since upstream's fail without upstream's secrets or publish upstream builds under this fork. Fork CI changes go in `fork.yml`.
+`.github/workflows/fork.yml` is the fork's only active workflow. It checks pushes and PRs to `downstream`, publishes images from `v*-prateek.*` tags, and builds an unpublished image on a manual run. A push to a `prateek/sync-*` branch runs the checks, the unpublished image and upstream's end-to-end suites, because GitHub skips the PR run while the PR conflicts. Before any push, the image job starts the built image against an empty PostgreSQL and fails unless every migration applies and `/api/v1/health` answers. Every image carries `org.opencontainers.image.revision` set to the commit it was built from, the tagged commit for a release, so a host can check that `release` came from the tag it expects. Each push to `downstream` also disables every other workflow, since upstream's fail without upstream's secrets or publish upstream builds under this fork. Fork CI changes go in `fork.yml`.
+
+### Run the end-to-end suites locally
+
+Start a PostgreSQL container on a spare port, then run a suite from `pnpm run e2e:list`. `CI=true` stops the runner from starting its own database through Compose:
+
+```sh
+CI=true NODE_ENV=test JWT_SECRET=local-e2e-secret-1234 JWT_EXPIRES_IN=15m JWT_REFRESH_EXPIRES_IN=7d \
+BOOKS_PATH=../local/data APP_DATA_PATH="$(mktemp -d)" APP_URL=http://localhost:6263 \
+E2E_DATABASE_URL=postgres://bookorbit:bookorbit@localhost:<port>/bookorbit_e2e \
+pnpm run e2e:run -- series-next-book
+```
+
+The migration suites run much faster on a PostgreSQL started with `-c fsync=off`. `djvu-reader` needs `ddjvu` and `djvused` from DjVuLibre on the `PATH`.
 
 ## Recovery
 
@@ -84,4 +154,4 @@ Release tags pin every shipped state. After a bad force push to `downstream`, ta
 gh api -X PATCH repos/prateek/bookorbit/git/refs/heads/downstream -f sha=<previous-sha> -F force=true
 ```
 
-Bring upstream in only through a release. GitHub's Sync fork button on `downstream` merges upstream in or discards our commits.
+Bring upstream in only through a sync. GitHub's Sync fork button on `downstream` merges upstream in or discards our commits.
