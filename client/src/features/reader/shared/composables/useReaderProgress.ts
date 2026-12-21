@@ -165,6 +165,9 @@ export function useReaderProgress(
   // The place this reader last loaded or recorded. The outbox delivers a recorded place without
   // telling the reader its server stamp, so finding it on the server is not another device's move.
   let ownCfi: string | null = null
+  // Saves this reader handed to the outbox and has not yet seen delivered, by the time they were read.
+  const undeliveredSaves = new Set<string>()
+  let queuedNarrationFragment: string | null = null
 
   function onVisibilityChange() {
     if (document.visibilityState === 'hidden') void flush()
@@ -220,6 +223,10 @@ export function useReaderProgress(
     applyServerProgress(data)
     knownServerStamp = server ? positionStamp(server) : 0
     knownNarrationFragment = normalizeString(data.mediaOverlayFragment)
+    if (data.readAtSource === 'device' && typeof data.readAt === 'string') {
+      undeliveredSaves.add(data.readAt)
+      queuedNarrationFragment = data.source === 'narration' ? knownNarrationFragment : null
+    }
   }
 
   /** The stored row, whose `lastReadAt` the replica compares; `/reading-progress` leaves that out. */
@@ -356,7 +363,10 @@ export function useReaderProgress(
       const session = currentOfflineSession()
       if (session) {
         try {
-          await session.replica.recordProgress({ fileId, bookId, ...body, readAt: new Date().toISOString() })
+          const readAt = new Date().toISOString()
+          await session.replica.recordProgress({ fileId, bookId, ...body, readAt })
+          undeliveredSaves.add(readAt)
+          queuedNarrationFragment = savedFragment
           ownCfi = body.cfi
           if (saveOptions.keepalive && navigator.onLine !== false) {
             void postProgress(safePercentage, true)
@@ -397,6 +407,9 @@ export function useReaderProgress(
     const stamp = positionStamp(data)
     const serverFragment = normalizeString(data.mediaOverlayFragment)
     if (!serverFragment || serverFragment === fragment) return null
+    // Checked before the delivery is read, so a save landing in between is caught by one or the other.
+    if (serverFragment === queuedNarrationFragment && (await hasQueuedSave())) return null
+    await noteOwnDelivery()
     if (stamp <= knownServerStamp && (knownNarrationFragment === null || serverFragment === knownNarrationFragment)) return null
     const serverSection = typeof data.mediaOverlaySectionIndex === 'number' ? data.mediaOverlaySectionIndex : null
     const [serverAt, savingAt] = await Promise.all([secondsOf(serverFragment, serverSection), secondsOf(fragment, mediaOverlaySectionIndex.value)])
@@ -410,9 +423,21 @@ export function useReaderProgress(
    */
   function noteOwnWrite(res: Response | undefined, narrationFragment: string | null) {
     const date = serverTime(res?.headers?.get?.('Date') ?? null)
-    if (date === null) return
+    if (date !== null) noteOwnWriteAt(date, narrationFragment)
+  }
+
+  function noteOwnWriteAt(date: number, narrationFragment: string | null) {
     knownServerStamp = Math.max(knownServerStamp, date + 1000)
     knownNarrationFragment = narrationFragment
+  }
+
+  /** Learns the server stamp of a save the outbox delivered for this reader, from this tab or another. */
+  async function noteOwnDelivery() {
+    const delivery = await currentOfflineSession()
+      ?.replica.getProgressDelivery(fileId)
+      .catch(() => null)
+    if (!delivery || !undeliveredSaves.delete(delivery.capturedAt)) return
+    if (delivery.serverTime + 1000 >= knownServerStamp) noteOwnWriteAt(delivery.serverTime, delivery.narrationFragment)
   }
 
   function postProgress(safePercentage: number, keepalive = false) {
@@ -464,6 +489,7 @@ export function useReaderProgress(
     if (await hasQueuedSave()) return null
     const data = await fetchFileProgress(fileId)
     if (!data || (await hasQueuedSave()) || saveTimer || saving || dirty || inFlight) return null
+    await noteOwnDelivery()
     const stamp = positionStamp(data)
     if (stamp <= knownServerStamp) return null
     const serverCfi = normalizeString(data.cfi)

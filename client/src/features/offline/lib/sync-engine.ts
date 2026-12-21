@@ -166,8 +166,11 @@ export class SyncEngine {
     }
     const { positionSeconds, mediaOverlayFragment, mediaOverlaySectionIndex, ...textBody } = entry.body
     const body = entry.body.source === 'narration' ? { ...textBody, positionSeconds, mediaOverlayFragment, mediaOverlaySectionIndex } : textBody
-    await this.send(`/api/v1/books/files/${entry.fileId}/progress`, 'POST', body)
-    return this.replica.completeEntry(entry)
+    const response = await this.send(`/api/v1/books/files/${entry.fileId}/progress`, 'POST', body)
+    const serverTime = Date.parse(response?.headers.get('date') ?? '')
+    if (Number.isNaN(serverTime)) return this.replica.completeEntry(entry)
+    const narrationFragment = entry.body.source === 'narration' ? mediaOverlayFragment : null
+    return this.replica.completeEntry(entry, { delivery: { capturedAt: entry.capturedAt, serverTime, narrationFragment } })
   }
 
   /**

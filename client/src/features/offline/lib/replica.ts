@@ -16,6 +16,16 @@ import {
 /** Written by the sync engine: server clock minus device clock, in milliseconds. */
 export const CLOCK_SKEW_META_KEY = 'clockSkewMs'
 
+/** A position the outbox delivered: which local save it was, and what it left on the server. */
+export interface ProgressDelivery {
+  /** `readAt` of the save, as `recordProgress` was given it. */
+  capturedAt: string
+  /** The server's clock when it answered, in milliseconds. */
+  serverTime: number
+  /** The narration marker the save carried; null for a page turn. */
+  narrationFragment: string | null
+}
+
 export type ReplicaChange = { scope: 'progress' | 'annotations' | 'bookmarks'; bookId: number } | { scope: 'outbox' }
 
 type Outboxed<E> = E extends unknown ? Omit<E, 'seq' | 'attempts' | 'sending' | 'lastError'> : never
@@ -341,10 +351,11 @@ export class ReaderReplica {
       bookmark?: Partial<LocalBookmark> & { clientId: string }
       removeBookmark?: string
       progress?: LocalProgress
+      delivery?: ProgressDelivery
       dropFollowing?: boolean
     } = {},
   ): Promise<void> {
-    await inTransaction(this.db, [STORES.outbox, STORES.annotations, STORES.bookmarks, STORES.progress], 'readwrite', async (tx) => {
+    await inTransaction(this.db, [STORES.outbox, STORES.annotations, STORES.bookmarks, STORES.progress, STORES.meta], 'readwrite', async (tx) => {
       const outbox = tx.objectStore(STORES.outbox)
       outbox.delete(entry.seq!)
       let remaining = ((await requestResult(outbox.getAll())) as OutboxEntry[]).filter((other) => other.seq !== entry.seq)
@@ -384,6 +395,8 @@ export class ReaderReplica {
       const newerProgressQueued = entry.kind === 'progress' && remaining.some((other) => other.kind === 'progress' && other.fileId === entry.fileId)
       if (effects.progress && !newerProgressQueued)
         tx.objectStore(STORES.progress).put({ ...effects.progress, readAtSource: 'server' } satisfies LocalProgress)
+      if (effects.delivery && entry.kind === 'progress')
+        tx.objectStore(STORES.meta).put({ key: progressDeliveryKey(entry.fileId), value: effects.delivery })
     })
     const changes: ReplicaChange[] = [{ scope: 'outbox' }]
     if (effects.annotation || effects.removeAnnotation) changes.push({ scope: 'annotations', bookId: entry.bookId })
@@ -485,6 +498,11 @@ export class ReaderReplica {
     return applied
   }
 
+  /** The newest save of this file the outbox delivered, from any tab. */
+  async getProgressDelivery(fileId: number): Promise<ProgressDelivery | null> {
+    return (await this.getMeta<ProgressDelivery>(progressDeliveryKey(fileId))) ?? null
+  }
+
   // Meta
 
   async getMeta<T>(key: string): Promise<T | undefined> {
@@ -497,6 +515,10 @@ export class ReaderReplica {
       tx.objectStore(STORES.meta).put({ key, value })
     })
   }
+}
+
+function progressDeliveryKey(fileId: number): string {
+  return `progressDelivery:${fileId}`
 }
 
 function append(outbox: IDBObjectStore, entry: NewOutboxEntry) {

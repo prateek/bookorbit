@@ -15,7 +15,7 @@ vi.mock('@/features/offline/offline-session', () => ({
   whenOfflineSession: async () => sessionRef.current,
 }))
 
-import { useReaderProgress } from '../useReaderProgress'
+import { useReaderProgress, type NewerPosition } from '../useReaderProgress'
 
 const FILE_ID = 9
 let userId = 900
@@ -127,5 +127,135 @@ describe('checkForNewerPosition with saves going through the outbox', () => {
     store(80)
 
     expect((await progress.checkForNewerPosition())?.percentage).toBe(80)
+  })
+})
+
+describe('narration saves going through the outbox', () => {
+  const SECONDS: Record<string, number> = { s1: 0, s2: 20, s3: 200, s4: 400 }
+  let replica: ReaderReplica
+  let engine: SyncEngine
+  let scope: EffectScope
+  let progress: ReturnType<typeof useReaderProgress>
+  let row: { cfi: string; percentage: number; fragment: string; at: string }
+  let clock: number
+  const movedBack = vi.fn<(position: NewerPosition) => void>()
+
+  /** The server works out the page a narrated sentence is on, so the CFI is never the reader's own. */
+  function store(fragment: string) {
+    clock += 60_000
+    row = { cfi: `epubcfi(/6/2!/4/${fragment})`, percentage: SECONDS[fragment]! / 10, fragment, at: new Date(clock).toISOString() }
+  }
+
+  beforeEach(async () => {
+    clock = Date.now() - 3_600_000
+    store('s1')
+    movedBack.mockReset()
+    apiMock.mockReset()
+    apiMock.mockImplementation(async (path, init) => {
+      if (init?.method === 'POST') store((JSON.parse(init.body as string) as { mediaOverlayFragment: string }).mediaOverlayFragment)
+      const { cfi, percentage, fragment, at } = row
+      const narration = { fragment, sectionIndex: 1, seconds: SECONDS[fragment], percentage, updatedAt: at }
+      const listed = { items: [{ fileId: FILE_ID, percentage, updatedAt: at, text: { cfi, page: null, updatedAt: at }, narration }] }
+      const flat = { cfi, percentage, mediaOverlayFragment: fragment, mediaOverlaySectionIndex: 1, lastReadAt: at, narrationUpdatedAt: at }
+      const body = JSON.stringify(path.startsWith('/api/v1/reading-progress') ? listed : flat)
+      return new Response(body, { status: 200, headers: { date: new Date(clock).toUTCString() } })
+    })
+    replica = new ReaderReplica(await openOfflineDb(++userId), userId)
+    engine = new SyncEngine(replica)
+    sessionRef.current = { userId, replica, engine } as unknown as OfflineSession
+    scope = effectScope()
+    progress = open()
+    await progress.load()
+  })
+
+  afterEach(async () => {
+    scope.stop()
+    replica.close()
+    await deleteOfflineDb(userId)
+    sessionRef.current = null
+  })
+
+  function open() {
+    return scope.run(() =>
+      useReaderProgress(3, FILE_ID, ref(0), 0, {
+        narrationSeconds: async (fragment) => SECONDS[fragment] ?? null,
+        onNarrationMovedBack: movedBack,
+      }),
+    )!
+  }
+
+  async function narrate(fragment: string) {
+    progress.onRelocate({ cfi: `epubcfi(/6/2!/4/2/1:${SECONDS[fragment]})`, fraction: SECONDS[fragment]! / 1000 }, 'narration')
+    progress.setMediaOverlayProgress(fragment, 1, SECONDS[fragment])
+    await progress.flush()
+  }
+
+  it('does not offer its own delivered narration', async () => {
+    await narrate('s2')
+    await engine.push()
+
+    expect(row.fragment).toBe('s2')
+    expect(await progress.checkForNewerPosition()).toBeNull()
+  })
+
+  it('saves a skip ahead of its own delivered narration without asking', async () => {
+    await narrate('s2')
+    await engine.push()
+    await narrate('s3')
+    await engine.push()
+
+    expect(movedBack).not.toHaveBeenCalled()
+    expect(row.fragment).toBe('s3')
+  })
+
+  it('saves a skip while its last narration is on the server but not yet retired from the outbox', async () => {
+    await narrate('s2')
+    const [entry] = await replica.listOutbox(1)
+    await replica.markSending(entry!.seq!)
+    store('s2')
+    await narrate('s3')
+
+    expect(movedBack).not.toHaveBeenCalled()
+    expect(await replica.countOutbox()).toBe(2)
+  })
+
+  it('recognizes narration it saved before being reopened, delivered while it was open', async () => {
+    await narrate('s2')
+    progress = open()
+    await progress.load()
+    await engine.push()
+
+    expect(await progress.checkForNewerPosition()).toBeNull()
+  })
+
+  it('asks when another device moves narration back after its own save was delivered', async () => {
+    await narrate('s3')
+    await engine.push()
+    store('s1')
+    await narrate('s4')
+
+    expect(movedBack).toHaveBeenCalledOnce()
+    expect(row.fragment).toBe('s1')
+  })
+
+  it('asks when another device returns to a sentence this reader saved earlier', async () => {
+    await narrate('s2')
+    await engine.push()
+    await narrate('s3')
+    await engine.push()
+    store('s2')
+    await narrate('s4')
+
+    expect(movedBack).toHaveBeenCalledOnce()
+  })
+
+  it('offers what another tab of this device narrated', async () => {
+    const other = open()
+    await other.load()
+    other.setMediaOverlayProgress('s3', 1, SECONDS.s3)
+    await other.flush()
+    await engine.push()
+
+    expect((await progress.checkForNewerPosition())?.data.mediaOverlayFragment).toBe('s3')
   })
 })
