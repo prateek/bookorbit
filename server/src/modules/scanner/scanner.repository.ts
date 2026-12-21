@@ -574,6 +574,7 @@ export class ScannerRepository {
               mediaOverlayFragment: null,
               mediaOverlaySectionIndex: null,
               updatedAt: sql`${schema.readingProgress.updatedAt}`,
+              lastReadAt: sql`${schema.readingProgress.lastReadAt}`,
             })
             .where(eq(schema.readingProgress.bookFileId, id));
           await tx
