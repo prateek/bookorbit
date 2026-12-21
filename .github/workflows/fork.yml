@@ -3,7 +3,7 @@ name: Fork
 # The only workflow this fork runs. See FORK.md.
 on:
   push:
-    branches: [downstream]
+    branches: [downstream, "prateek/sync-*"]
     tags: ["v*-prateek.*"]
   pull_request:
     branches: [downstream]
@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/prateek/sync-') }}
 
 permissions:
   contents: read
@@ -112,10 +112,47 @@ jobs:
           RUNNER_TEST_DATABASE_URL: ${{ matrix.package == 'server' && 'postgres://bookorbit:bookorbit@localhost:5432/bookorbit' || '' }}
         run: pnpm --filter ${{ matrix.package }} exec vitest --run
 
+      - name: Test the landing script
+        if: matrix.package == 'server'
+        run: scripts/fork/land.test.sh
+
+  # Upstream's end-to-end suites catch fork code that no longer fits upstream's, which unit tests miss.
+  e2e-suites:
+    name: List e2e suites
+    if: startsWith(github.ref, 'refs/heads/prateek/sync-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.list.outputs.suites }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List suites
+        id: list
+        run: echo "suites=$(node scripts/e2e/list-matrix.mjs)" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    needs: e2e-suites
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        suite: ${{ fromJSON(needs.e2e-suites.outputs.suites) }}
+    permissions:
+      contents: read
+      checks: write
+    uses: ./.github/workflows/e2e-runner.yml
+    with:
+      suite-id: ${{ matrix.suite.id }}
+      check-name: "E2E - ${{ matrix.suite.name }}"
+      artifact-name: "e2e-${{ matrix.suite.id }}-report"
+      job-timeout-minutes: ${{ matrix.suite.timeout }}
+
   image:
     name: Image
     needs: checks
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/prateek/sync-') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
