@@ -60,9 +60,17 @@ Branches cut from the old `downstream` need `git rebase --onto origin/downstream
 
 A release tags `downstream` as `v<upstream-version>-prateek.<n>`, where `<n>` starts at 1 for each upstream version and increments for each later release on the same one.
 
-1. Run `scripts/fork/land.sh release`, which checks that the Fork workflow passed on `downstream` and prints the next tag. Repeat it with `--push`. **Pushing the tag deploys to production.** Done when the Fork workflow's run summary shows the published `ghcr.io/prateek/bookorbit:<version>@sha256:...` reference, which `ghcr.io/prateek/bookorbit:release` now also points to.
-2. Watch the deploy as the infra runbook's Deploys section describes (`hosts/prateek-books/README.md` in `prateek/infra`): prateek-books' reconcile timer picks up the newest release once `release` points at it, pins it by digest behind a database dump, and reverts it if it fails its health checks. Done when the reconcile journal shows `deployed reader <version>`. The app refuses to start with a migration missing, so a healthy deploy has applied them all.
-3. Publish the release notes with `gh release create <tag> -R prateek/bookorbit --verify-tag --latest --title 'BookOrbit <version>' --notes-file <file>`: what upstream's version brings, what changed in our commits, and which migrations cannot be undone by going back to the old image. Comment on the sync PR with a link to the release.
+1. Get a full CI run on the exact commit. A push to `downstream` runs only the checks, and `land.sh release` accepts that, so unless a sync just landed this commit with its suites green, push it to a throwaway sync branch and wait for the run to pass:
+
+   ```sh
+   git push origin "$(git rev-parse origin/downstream):refs/heads/prateek/sync-release-<version>"
+   ```
+
+   Delete the branch after the release.
+
+2. Run `scripts/fork/land.sh release`, which checks that the Fork workflow passed on `downstream` and prints the next tag. Repeat it with `--push`. **Pushing the tag deploys to production.** Done when the Fork workflow's run summary shows the published `ghcr.io/prateek/bookorbit:<version>@sha256:...` reference, which `ghcr.io/prateek/bookorbit:release` now also points to.
+3. Watch the deploy as the infra runbook's Deploys section describes (`hosts/prateek-books/README.md` in `prateek/infra`): prateek-books' reconcile timer picks up the newest release once `release` points at it, pins it by digest behind a database dump, and reverts it if it fails its health checks. Done when the reconcile journal shows `deployed reader <version>`. The app refuses to start with a migration missing, so a healthy deploy has applied them all. To show that reading progress survived, compare `reading_progress` with the dump reconcile took, not with a snapshot from before the tag: people keep reading until the app stops, so an earlier snapshot can differ for a harmless reason.
+4. Publish the release notes with `gh release create <tag> -R prateek/bookorbit --verify-tag --latest --title 'BookOrbit <version>' --notes-file <file>`: what upstream's version brings, what changed in our commits, and which migrations cannot be undone by going back to the old image. Comment on the sync PR with a link to the release.
 
 Before starting a library scan on production, check the files that have reading progress. A scan rehashes a file whose size or modification time differs from its `book_files` row, which is also what a copy or restore that changes modification times leads to. When the new hash differs from `file_hash`, the scan treats the file as replaced and clears its exact reading position, keeping the percentage and the last-read time. So compare size, `mtime` and hash for those files first; `file_hash` is KOReader's partial MD5 (`server/src/common/utils/file-hash.utils.ts`), which `md5sum` never matches. A release does not start a scan by itself.
 
