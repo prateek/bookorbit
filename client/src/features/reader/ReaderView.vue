@@ -17,6 +17,8 @@ import { useReadingPace } from './shared/composables/useReadingPace'
 import { joinFoot } from './shared/lib/running-text'
 import { readerChromeThemeStyle } from './epub/composables/readerPageContext'
 import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
+import ReaderStatusBar from './shared/status-bar/ReaderStatusBar.vue'
+import { isIosHomeScreenApp } from './shared/status-bar/home-screen'
 import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
 import { useSeriesNextBook } from './shared/composables/useSeriesNextBook'
 import { canShowEndCard, isEndCardVisible, useEndCardRequest } from './shared/composables/useEndCardRequest'
@@ -94,6 +96,7 @@ const { coverUrl } = useCoverVersions()
 const bookId = Number(route.params.bookId)
 const fileId = Number(route.params.fileId)
 const fileFormat = (route.query.format as string) || 'epub'
+const isIosHomeScreen = isIosHomeScreenApp()
 const normalizedFileFormat = fileFormat.toLowerCase()
 const isAudioFormat = getFormatGroup(fileFormat) === 'audio'
 const isPdfFormat = fileFormat === 'pdf'
@@ -1682,11 +1685,13 @@ onUnmounted(() => {
   <div
     v-else
     class="fixed inset-0 flex overflow-hidden"
+    :class="isIosHomeScreen ? '[--reader-top-inset:max(12px,env(safe-area-inset-top))]' : '[--reader-top-inset:env(safe-area-inset-top)]'"
     :style="
       shouldApplyStyles ? { background: activeMode.bg, colorScheme: isDark ? 'dark' : 'light' } : { background: '#ffffff', colorScheme: 'light' }
     "
   >
     <div class="relative isolate flex min-w-0 flex-1 flex-col">
+      <ReaderStatusBar :color="shouldApplyStyles && !showSidebar && !showSearch ? activeMode.bg : null" />
       <ReaderHeader
         :chapterTitle="runningText.toolbarTitle.value.chapter"
         :seriesTitle="runningText.toolbarTitle.value.series"
@@ -1777,13 +1782,13 @@ onUnmounted(() => {
         <div
           ref="containerRef"
           class="absolute inset-0 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
-          :class="[readerBottomPadding, { 'pt-[env(safe-area-inset-top)]': !isPinned }]"
+          :class="[readerBottomPadding, { 'pt-[var(--reader-top-inset)]': !isPinned }]"
         />
         <Transition name="bookmark-fade">
           <div
             v-if="bookmarks.isCurrentCfiBookmarked.value"
             class="pointer-events-none absolute start-8 z-30"
-            :class="isPinned ? 'top-0' : 'top-[env(safe-area-inset-top)]'"
+            :class="isPinned ? 'top-0' : 'top-[var(--reader-top-inset)]'"
             :style="pageChromeStyle"
             aria-hidden="true"
           >
