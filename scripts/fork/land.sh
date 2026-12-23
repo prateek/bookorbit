@@ -11,7 +11,8 @@ sync     points downstream at <branch> and main at upstream/main, in one atomic 
          <old-downstream-sha> is the downstream commit the branch was rebased from; the push is
          refused if downstream has moved since.
 release  tags downstream as the next v<upstream-version>-prateek.<n>. Pushing the tag publishes the
-         image, and production deploys it.
+         image, and production deploys it. Refused unless the image and end-to-end jobs passed on
+         that exact commit, in a run on a prateek/sync-* branch.
 
 Both print what they would do and change nothing without --push.
 U
@@ -33,19 +34,24 @@ repo="${FORK_REPO:-prateek/bookorbit}"
 
 release_tags() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1; }
 
+# Pull request runs are ignored: they test GitHub's merge commit and skip the image and end-to-end jobs.
 # Job names are matched as substrings, because each end-to-end job's name includes its matrix values.
-require_passed() { # <sha> <branch> <job>...
-  local sha="$1" branch="$2" run job jobs
+require_passed() { # <sha> <branch, or prefix ending in *> <job>...
+  local sha="$1" branch="$2" match run job jobs
   shift 2
-  run="$(gh run list -R "$repo" --workflow fork.yml --commit "$sha" --branch "$branch" --limit 1 --json databaseId,status,conclusion \
-    -q '.[0] | select(.) | "\(.databaseId) \(.status) \(.conclusion)"')"
+  match=".headBranch == \"$branch\""
+  [[ "$branch" != *'*' ]] || match="(.headBranch | startswith(\"${branch%'*'}\"))"
+  run="$(gh run list -R "$repo" --workflow fork.yml --commit "$sha" --limit 100 --json databaseId,status,conclusion,headBranch,headSha,event \
+    -q "[.[] | select(.headSha == \"$sha\" and .event != \"pull_request\" and $match)][0] | select(.) | \"\(.databaseId) \(.status) \(.conclusion)\"")"
   [[ "$run" == *" completed success" ]] || die "the newest Fork run of ${sha:0:9} on $branch has not passed (${run:-no run})"
   jobs="$(gh run view "${run%% *}" -R "$repo" --json jobs -q '.jobs[] | select(.conclusion == "success") | .name')"
   for job in "$@"; do
     grep -qF "$job" <<<"$jobs" || die "Fork run ${run%% *} of ${sha:0:9} did not run a job named: $job"
   done
-  echo "Fork run ${run%% *} passed on ${sha:0:9}"
+  echo "Fork run ${run%% *} passed on ${sha:0:9} ($branch)"
 }
+
+full_run=(Image "Checks (server)" "Checks (client)" "/ E2E - ")
 
 run_push() {
   if [[ "$push" == true ]]; then
@@ -68,7 +74,7 @@ case "${args[0]:-}" in
     base="$(git tag --merged "$new" | release_tags)"
     [[ -n "$base" ]] || die "$branch does not contain an upstream release"
     [[ -z "$(git rev-list --merges "$new" "^$base" ^upstream/main)" ]] || die "$branch has merge commits of its own"
-    require_passed "$new" "$branch" Image "Checks (server)" "Checks (client)" "/ E2E - "
+    require_passed "$new" "$branch" "${full_run[@]}"
     echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$base" ^upstream/main) commits of ours on $base"
     run_push --atomic \
       "--force-with-lease=refs/heads/downstream:$old" \
@@ -86,6 +92,7 @@ case "${args[0]:-}" in
     last="$(sed -nE 's/.*-prateek\.([0-9]+)$/\1/p' <<<"$tags" | sort -n | tail -n 1)"
     tag="$base-prateek.$((${last:-0} + 1))"
     require_passed "$sha" downstream "Checks (server)" "Checks (client)"
+    require_passed "$sha" 'prateek/sync-*' "${full_run[@]}"
     echo "$tag -> ${sha:0:9} $(git log -1 --format=%s "$sha")"
     run_push origin "$sha:refs/tags/$tag"
     ;;

@@ -6,13 +6,40 @@ root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 
+# The stub serves runs.json, newest run first, through the filters land.sh passes to gh.
 mkdir "$root/bin"
 cat >"$root/bin/gh" <<'G'
 #!/usr/bin/env bash
-if [ "$2" = list ]; then echo "$RUN"; else echo "$JOBS"; fi
+set -euo pipefail
+verb="$2" id="$3" commit="" limit=20 query=.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --commit) commit="$2"; shift ;;
+    --limit) limit="$2"; shift ;;
+    -q) query="$2"; shift ;;
+  esac
+  shift
+done
+if [ "$verb" = list ]; then
+  jq --arg commit "$commit" --argjson limit "$limit" '[.[] | select(.headSha == $commit)][:$limit]' "$RUNS" | jq -r "$query"
+else
+  jq --argjson id "$id" '.[] | select(.databaseId == $id)' "$RUNS" | jq -r "$query"
+fi
 G
 chmod +x "$root/bin/gh"
-export PATH="$root/bin:$PATH" RUN="1 completed success" JOBS=$'Image\nChecks (server)\nChecks (client)\ne2e (app-smoke, App Smoke, 30) / E2E - App Smoke'
+export PATH="$root/bin:$PATH" RUNS="$root/runs.json"
+checks='Checks (server),Checks (client)'
+full="Image,$checks,e2e (app-smoke, App Smoke / 30) / E2E - App Smoke"
+runs=0
+no_runs() { echo '[]' >"$RUNS"; }
+ran() { # <sha> <branch> <event> <status> <conclusion> <comma-separated jobs>
+  runs=$((runs + 1))
+  jq --argjson id "$runs" --arg sha "$1" --arg branch "$2" --arg event "$3" --arg status "$4" --arg conclusion "$5" --arg jobs "$6" \
+    '[{databaseId: $id, headSha: $sha, headBranch: $branch, event: $event, status: $status, conclusion: $conclusion,
+       jobs: ($jobs | split(",") | map({name: ., conclusion: "success"}))}] + .' "$RUNS" >"$RUNS.next"
+  mv "$RUNS.next" "$RUNS"
+}
+no_runs
 
 cd "$root"
 git init -q --bare upstream.git
@@ -42,11 +69,20 @@ sync=prateek/sync-v1.1.0
 git switch -qc "$sync" v1.1.0; git cherry-pick "$old" >/dev/null; git push -q origin "$sync"
 new="$(git rev-parse HEAD)"
 
-RUN="" fails "has not passed" sync "$sync" "$old" --push
-RUN="1 completed failure" fails "has not passed" sync "$sync" "$old" --push
-RUN="1 in_progress " fails "has not passed" sync "$sync" "$old" --push
-JOBS="Checks (server)" fails "did not run a job named: Image" sync "$sync" "$old" --push
-JOBS=$'Image\nChecks (server)\nChecks (client)' fails "did not run a job named: / E2E" sync "$sync" "$old" --push
+fails "has not passed (no run)" sync "$sync" "$old" --push
+ran "$new" "$sync" push completed failure "$full"
+fails "has not passed" sync "$sync" "$old" --push
+ran "$new" "$sync" push in_progress "" "$full"
+fails "has not passed" sync "$sync" "$old" --push
+ran "$new" "$sync" push completed success "Checks (server)"
+fails "did not run a job named: Image" sync "$sync" "$old" --push
+ran "$new" "$sync" push completed success "Image,$checks"
+fails "did not run a job named: / E2E" sync "$sync" "$old" --push
+no_runs
+ran "$new" "$sync" pull_request completed success "$full"
+fails "has not passed (no run)" sync "$sync" "$old" --push
+ran "$new" "$sync" push completed success "$full"
+ran "$new" "$sync" pull_request completed success "$checks"
 fails "downstream moved" sync "$sync" v1.0.0 --push
 git switch -qc prateek/sync-merge "$old"; git merge -q --no-edit v1.1.0; git push -q origin prateek/sync-merge
 fails "merge commits" sync prateek/sync-merge "$old" --push
@@ -58,14 +94,34 @@ expect "$(state)" "$before"
 expect "$(remote downstream)" "$new"
 expect "$(remote main)" "$(git rev-parse main)"
 
+fails "on downstream has not passed (no run)" release --push
+ran "$new" downstream push completed success "$checks"
 before="$(state)"
 "$land" release >/dev/null
 expect "$(state)" "$before"
 "$land" release --push >/dev/null 2>&1
 expect "$(remote v1.1.0-prateek.1)" "$new"
 fails "already released" release --push
-git switch -q "$sync"; commit ours-2; git push -q origin HEAD:downstream
-RUN="1 completed failure" fails "has not passed" release --push
+
+# A squash merge keeps the content and changes the SHA, so the branch's run does not count.
+git switch -q "$sync"; commit ours-2; git push -q origin "$sync"
+ran "$(git rev-parse HEAD)" "$sync" push completed success "$full"
+git commit -q --amend -m squashed; git push -q origin HEAD:downstream
+squashed="$(git rev-parse HEAD)"
+ran "$squashed" downstream push completed failure "$checks"
+fails "on downstream has not passed" release --push
+ran "$squashed" downstream push completed success "$checks"
+fails "on prateek/sync-* has not passed (no run)" release --push
+ran "$squashed" prateek/topic workflow_dispatch completed success "$full"
+fails "on prateek/sync-* has not passed (no run)" release --push
+ran "$squashed" prateek/sync-release-1 pull_request completed success "$full"
+fails "on prateek/sync-* has not passed (no run)" release --push
+ran "$squashed" prateek/sync-release-1 push completed success "Image,$checks"
+fails "did not run a job named: / E2E" release --push
+ran "$squashed" prateek/sync-release-1 push completed success "$full"
+ran "$squashed" prateek/sync-release-1 push in_progress "" "$full"
+fails "on prateek/sync-* has not passed" release --push
+ran "$squashed" prateek/sync-release-1 push completed success "$full"
 "$land" release --push >/dev/null 2>&1
-expect "$(remote v1.1.0-prateek.2)" "$(git rev-parse HEAD)"
+expect "$(remote v1.1.0-prateek.2)" "$squashed"
 echo "land.sh: ok"
