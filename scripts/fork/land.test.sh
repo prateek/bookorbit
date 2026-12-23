@@ -129,4 +129,41 @@ fails "on prateek/sync-* has not passed" release --push
 ran "$squashed" prateek/sync-release-1 push completed success "$full"
 "$land" release --push >/dev/null 2>&1
 expect "$(remote v1.1.0-prateek.2)" "$squashed"
+
+git switch -q main; commit upstream-4; git push -q upstream main
+old="$squashed"; main_before="$(remote main)"
+cleanup=prateek/sync-cleanup
+git switch -qc "$cleanup" v1.1.0; git checkout -q "$old" -- .; commit ours-3; git push -q origin "$cleanup"
+ran "$(git rev-parse HEAD)" "$cleanup" push completed success "$full"
+fails "changes files" cleanup "$cleanup" "$old" --push
+git reset -q --hard v1.1.0; git checkout -q "$old" -- .; git commit -qm ours; git push -qf origin "$cleanup"
+folded="$(git rev-parse HEAD)"
+fails "has not passed (no run)" cleanup "$cleanup" "$old" --push
+ran "$folded" "$cleanup" push completed success "Image,$checks"
+fails "did not run a job named: / E2E" cleanup "$cleanup" "$old" --push
+ran "$folded" "$cleanup" push completed success "$full"
+fails "land it with cleanup" sync "$cleanup" "$old" --push
+fails "downstream moved" cleanup "$cleanup" "$new" --push
+git switch -qc prateek/sync-cleanup-merge "$old"; git merge -q --no-ff --no-edit -s ours "$folded"; git push -q origin prateek/sync-cleanup-merge
+fails "merge commits" cleanup prateek/sync-cleanup-merge "$old" --push
+
+before="$(state)"
+"$land" cleanup "$cleanup" "$old" >/dev/null
+expect "$(state)" "$before"
+"$land" cleanup "$cleanup" "$old" --push >/dev/null 2>&1
+expect "$(remote downstream)" "$folded"
+expect "$(remote main)" "$main_before"
+expect "$(remote "archive/downstream-2026-01-02-${old:0:9}")" "$old"
+ran "$folded" downstream push completed success "$checks"
+"$land" release --push >/dev/null 2>&1
+expect "$(remote v1.1.0-prateek.3)" "$folded"
+
+# A sync can also use upstream/main as its base, which keeps the release and still moves main.
+fixes=prateek/sync-main
+git switch -qc "$fixes" main; git cherry-pick "$folded" >/dev/null; git push -q origin "$fixes"
+ran "$(git rev-parse HEAD)" "$fixes" push completed success "$full"
+fails "land it with sync" cleanup "$fixes" "$folded" --push
+"$land" sync "$fixes" "$folded" --push >/dev/null 2>&1
+expect "$(remote downstream)" "$(git rev-parse HEAD)"
+expect "$(remote main)" "$(git rev-parse main)"
 echo "land.sh: ok"

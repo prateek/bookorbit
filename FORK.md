@@ -5,7 +5,7 @@
 ## Model
 
 - `downstream`, the default branch, is an upstream release tag plus our commits. It is rebased onto each new release, never merged, and every deploy comes from it.
-- `main` is a mirror of upstream `main` with nothing of ours on it. It moves only when a release syncs it.
+- `main` is a mirror of upstream `main` with nothing of ours on it. It moves only when a sync lands.
 - Each of our commits is either upstreamable or fork-only:
   - An upstreamable commit is one logical change with its tests and nothing fork-specific, so it cherry-picks onto upstream as it stands.
   - A fork-only commit, such as this file or the fork workflow, uses the `fork` scope (`docs(fork):`, `ci(fork):`) and stays here.
@@ -34,7 +34,8 @@ A clone needs the `upstream` remote (`git remote add upstream https://github.com
 
 1. Run `scripts/fork/upstream-status.sh`; it also fetches upstream's tags. To ship upstream fixes that no release carries yet, use `upstream/main` as the base and keep the newest release's version in the tag.
 2. Branch from `downstream` and note its commit, which landing needs: `git switch --no-track -c prateek/sync-v3.14.0 origin/downstream && git rev-parse HEAD`. CI recognizes a sync by the `prateek/sync-` prefix. Copy the scripts out with `cp -R scripts/fork/. /tmp/bookorbit-fork`: the rebase takes them out of the working tree until it replays the commit that adds them.
-3. Run `git -c merge.conflictStyle=zdiff3 rebase v3.14.0` and, once it stops for the first time, `pnpm install`. At each stop:
+3. [Fold follow-up commits](#fold-follow-up-commits) while still on the old base, so each conflict comes up once and in the commit that owns the code. Then push the result where a reviewer can fetch it, `git push origin HEAD:refs/heads/prateek/folded-v3.14.0`, which starts no CI. Delete that branch after landing.
+4. Run `git -c merge.conflictStyle=zdiff3 rebase v3.14.0` and, once it stops for the first time, `pnpm install`. At each stop:
    - Review every resolution rerere replays against upstream's current code.
    - Keep our behavior, rebuilt on what upstream has now. Drop a commit only when upstream ships the same thing, and record it for the PR.
    - When the commit adds a migration, follow [Migrations](#migrations).
@@ -43,24 +44,40 @@ A clone needs the `upstream` remote (`git remote add upstream https://github.com
 
    Done when `git log --oneline v3.14.0..HEAD` lists exactly our commits.
 
-4. If either side changed the schema or added a migration, run the [upgrade check](#check-the-upgrade) against a recent production backup.
-5. Push the branch. The Fork workflow runs the checks, builds the image and starts it, and runs upstream's end-to-end suites. A suite that fails on a [deliberate difference](#deliberate-differences) needs its assertion updated in the commit that owns the behavior; any other failure is a bug in the rebase until shown otherwise. Three upstream tests are known to fail now and then: `scanner-file-operations`, when the file watcher misses a rename under load; `metadata-cache`, in "clears one provider and then everything", when the background sweep that the test before it started deletes its rows; and the server unit test `cover-slot-reconciler`, which runs real ffmpeg. For those, confirm from the log that it is the same failure, then rerun it on the same commit with `gh run rerun <run-id> --failed`.
-6. Open a PR against `downstream` that lists the dropped commits, the commits whose behavior changed, the upgrade check's result, and the commit from step 2. GitHub reports conflicts and offers a merge button because the branch rewrites `downstream`; never use the button. Review our changes with `git range-diff <old-base>..<old-downstream> v3.14.0..<branch>`.
-7. Have someone who did not do the rebase review the range-diff for our behavior lost in the merge. Then run the built image against the upgraded backup copy, with the container restrictions production uses, and at phone and desktop widths sign in, open the dashboard and statistics, check that the reader opens a book at its saved place and saves a new one, and open the screens with the most conflicts. Tests written for either side alone can all pass while the combination is wrong.
+5. If either side changed the schema or added a migration, run the [upgrade check](#check-the-upgrade) against a recent production backup.
+6. Push the branch. The Fork workflow runs the checks, builds the image and starts it, and runs upstream's end-to-end suites. A suite that fails on a [deliberate difference](#deliberate-differences) needs its assertion updated in the commit that owns the behavior; any other failure is a bug in the rebase until shown otherwise. Three upstream tests are known to fail now and then: `scanner-file-operations`, when the file watcher misses a rename under load; `metadata-cache`, in "clears one provider and then everything", when the background sweep that the test before it started deletes its rows; and the server unit test `cover-slot-reconciler`, which runs real ffmpeg. For those, confirm from the log that it is the same failure, then rerun it on the same commit with `gh run rerun <run-id> --failed`.
+7. Open a PR against `downstream` that lists the dropped commits, the commits whose behavior changed, the upgrade check's result, and the commit from step 2. GitHub reports conflicts and offers a merge button because the branch rewrites `downstream`; never use the button. Review our changes with `git range-diff <old-base>..origin/prateek/folded-v3.14.0 v3.14.0..<branch>`; comparing with the unfolded `downstream` would report every fold as a change.
+8. Have someone who did not do the rebase review the range-diff for our behavior lost in the merge. Then run the built image against the upgraded backup copy, with the container restrictions production uses, and at phone and desktop widths sign in, open the dashboard and statistics, check that the reader opens a book at its saved place and saves a new one, and open the screens with the most conflicts. Tests written for either side alone can all pass while the combination is wrong.
 
-Land other PRs before a sync starts or after it lands. If `downstream` moves in between, rebase the new commits onto the sync branch.
+Land other PRs before a sync starts or after it lands. The same goes for a cleanup. If `downstream` moves in between, rebase the new commits onto the branch.
+
+### Fold follow-up commits
+
+Fold a commit that only fixes or extends an earlier one of ours into it, before the rebase onto a new release and never during it. Start from `origin/downstream` and stay on its upstream base:
+
+1. Run `git rebase -i <old-base>`, move each follow-up below the commit it belongs to and mark it `fixup`. Reword the commit when the follow-up's message holds a reason or a `Fixes` line worth keeping.
+2. Check that each rewritten commit still builds, with the checks the rebase uses (type check, lint and the nearby tests).
+3. Require an empty `git diff <old-downstream-commit> HEAD`. Anything it prints was lost or changed in the fold; fix that before going on.
+
+Keep apart:
+
+- Migrations that production has run. Never merge two, split one or edit the SQL, even when a single migration would read better: production knows each file by its hash. Each stays in the commit with its schema change, one migration per commit, which `renumber-migration.mjs` requires.
+- An upstreamable commit and a `fork` one.
+- Two features that could go upstream or be dropped separately.
+
+A cleanup can also land without a new release. Do it on a branch named `prateek/sync-cleanup-<date>`, push it, and once the Fork workflow has passed run `scripts/fork/land.sh cleanup <branch> <old-downstream-commit>`, then again with `--push`. It refuses a branch that changes any file or the upstream base, and leaves `main` alone. It needs no PR, since there is no change to review; GitHub would offer to merge one, which must not happen.
 
 ### Land a sync
 
-`scripts/fork/land.sh sync <branch> <old-downstream-commit>` checks that `downstream` is still at that commit, that the branch is a linear stack on an upstream release, and that the Fork workflow passed on its exact head, end-to-end suites included. It then prints one atomic push that points `downstream` at the branch and `main` at `upstream/main`, and tags the old `downstream` as `archive/downstream-<commit date>-<sha>`, so commits that no release tag holds stay reachable. Repeat it with `--push` to land. Done when the Fork workflow passes on `downstream` and `gh workflow list -R prateek/bookorbit` shows only Fork, since the new `main` can bring workflow files that start out active. GitHub marks the PR merged by itself.
+`scripts/fork/land.sh sync <branch> <old-downstream-commit>` checks that `downstream` is still at that commit, that the branch is a linear stack on a different upstream base from the old one, and that the Fork workflow passed on its exact head, end-to-end suites included. It then prints one atomic push that points `downstream` at the branch and `main` at `upstream/main`, and tags the old `downstream` as `archive/downstream-<commit date>-<sha>`, so commits that no release tag holds stay reachable. Repeat it with `--push` to land. Done when the Fork workflow passes on `downstream` and `gh workflow list -R prateek/bookorbit` shows only Fork, since the new `main` can bring workflow files that start out active. GitHub marks the PR merged by itself.
 
-Branches cut from the old `downstream` need `git rebase --onto origin/downstream <old-downstream-commit>`.
+After a sync or a cleanup lands, branches cut from the old `downstream` need `git rebase --onto origin/downstream <old-downstream-commit>`.
 
 ## Cut a release
 
 A release tags `downstream` as `v<upstream-version>-prateek.<n>`, where `<n>` starts at 1 for each upstream version and increments for each later release on the same one.
 
-1. Get a full CI run on the exact commit. A push to `downstream` runs only the checks, and a squash or rebase merge gives the commit a new SHA that the PR's runs do not cover. Unless a sync just landed this commit, push it to a throwaway sync branch and wait for the run to pass:
+1. Get a full CI run on the exact commit. A push to `downstream` runs only the checks, and a squash or rebase merge gives the commit a new SHA that the PR's runs do not cover. Unless a sync or cleanup just landed this commit, push it to a throwaway sync branch and wait for the run to pass:
 
    ```sh
    git push origin "$(git rev-parse origin/downstream):refs/heads/prateek/sync-release-<version>"

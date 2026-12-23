@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# Lands a sync branch and tags a release, after checking that the Fork workflow passed on the exact commit.
+# Lands a sync or cleanup branch and tags a release, after checking that the Fork workflow passed on the exact commit.
 set -euo pipefail
 
 usage() {
   cat <<'U'
 Usage: scripts/fork/land.sh sync <branch> <old-downstream-sha> [--push]
+       scripts/fork/land.sh cleanup <branch> <old-downstream-sha> [--push]
        scripts/fork/land.sh release [--push]
 
 sync     points downstream at <branch> and main at upstream/main, and tags the old downstream as
          archive/downstream-<commit date>-<sha>, in one atomic push.
          <old-downstream-sha> is the downstream commit the branch was rebased from; the push is
          refused if downstream has moved since.
+cleanup  does the same for a branch that only folds or reorders our commits, and leaves main alone.
+         Refused unless the branch has the same files and the same upstream base as downstream.
 release  tags downstream as the next v<upstream-version>-prateek.<n>. Pushing the tag publishes the
          image, and production deploys it. Refused unless the image and end-to-end jobs passed on
          that exact commit, in a run on a prateek/sync-* branch.
 
-Both print what they would do and change nothing without --push.
+All print what they would do and change nothing without --push.
 U
 }
 die() { echo "land: $1" >&2; exit 1; }
@@ -59,6 +62,11 @@ archive_tag() { # <sha>
   echo "archive/downstream-$(TZ=UTC git log -1 --date=short-local --format=%cd "$1")-${1:0:9}"
 }
 
+# The commit of upstream's that ours are stacked on: a release, or a commit of upstream/main.
+upstream_base() { # <sha> <newest release it contains>
+  git merge-base "$1" "$2" upstream/main
+}
+
 run_push() {
   if [[ "$push" == true ]]; then
     git push "$@"
@@ -69,7 +77,7 @@ run_push() {
 }
 
 case "${args[0]:-}" in
-  sync)
+  sync | cleanup)
     [[ ${#args[@]} -eq 3 ]] || { usage >&2; exit 64; }
     branch="${args[1]}"
     old="$(git rev-parse --verify "${args[2]}^{commit}")"
@@ -80,14 +88,23 @@ case "${args[0]:-}" in
     base="$(git tag --merged "$new" | release_tags)"
     [[ -n "$base" ]] || die "$branch does not contain an upstream release"
     [[ -z "$(git rev-list --merges "$new" "^$base" ^upstream/main)" ]] || die "$branch has merge commits of its own"
+    old_base="$(upstream_base "$old" "$(git tag --merged "$old" | release_tags)")"
+    new_base="$(upstream_base "$new" "$base")"
+    if [[ "${args[0]}" == cleanup ]]; then
+      [[ "$new_base" == "$old_base" ]] || die "$branch is on a different upstream base (${new_base:0:9}, not ${old_base:0:9}); land it with sync"
+      [[ "$(git rev-parse "$new^{tree}")" == "$(git rev-parse "$old^{tree}")" ]] || die "$branch changes files; git diff ${old:0:9} origin/$branch must be empty"
+    else
+      [[ "$new_base" != "$old_base" ]] || die "$branch is on the same upstream base as downstream; land it with cleanup"
+    fi
     require_passed "$new" "$branch" "${full_run[@]}"
     echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$base" ^upstream/main) commits of ours on $base"
     archive="$(archive_tag "$old")"
     echo "old downstream: $archive"
-    run_push --atomic \
-      "--force-with-lease=refs/heads/downstream:$old" \
-      "--force-with-lease=refs/heads/main:$(git rev-parse origin/main)" \
-      origin "$new:refs/heads/downstream" "$(git rev-parse upstream/main):refs/heads/main" "$old:refs/tags/$archive"
+    refs=("--force-with-lease=refs/heads/downstream:$old")
+    [[ "${args[0]}" == cleanup ]] || refs+=("--force-with-lease=refs/heads/main:$(git rev-parse origin/main)")
+    refs+=(origin "$new:refs/heads/downstream" "$old:refs/tags/$archive")
+    [[ "${args[0]}" == cleanup ]] || refs+=("$(git rev-parse upstream/main):refs/heads/main")
+    run_push --atomic "${refs[@]}"
     ;;
   release)
     [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 64; }
