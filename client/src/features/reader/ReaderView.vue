@@ -19,6 +19,7 @@ import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import ReaderStatusBar from './shared/status-bar/ReaderStatusBar.vue'
 import { isIosHomeScreenApp } from './shared/status-bar/home-screen'
 import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
+import { refreshOpenedBook } from './shared/lib/opened-book-refresh'
 import { tolerateUnreachable, useReaderSetup } from './shared/composables/useReaderSetup'
 import { useEndCard } from './shared/composables/useEndCard'
 import { readerModeOf, useReaderTracking } from './shared/composables/useReaderTracking'
@@ -77,7 +78,6 @@ import { getFormatGroup } from '@bookorbit/types'
 import { resolveReaderResumeTarget } from '@/lib/reading-checkpoint'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
-import { trackOpenedBook } from '@/features/offline/offline-session'
 
 const PdfV4ReaderView = defineAsyncComponent({
   loader: () => import('./pdf-v4/PdfV4ReaderView.vue'),
@@ -1075,21 +1075,6 @@ setAnnotationClickHandler(handleAnnotationClick)
 
 onUnmounted(clearFoliateSource)
 
-const BOOK_REFRESH_WAIT_MS = 4_000
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-const drawnAnnotationCfis = new Set<string>()
-
-function drawNewAnnotations() {
-  const drawable = annotations.annotations.value.filter((a): a is typeof a & { cfi: string } => a.cfi != null && !drawnAnnotationCfis.has(a.cfi))
-  if (drawable.length === 0) return
-  for (const a of drawable) drawnAnnotationCfis.add(a.cfi)
-  addAnnotations(drawable.map((a) => ({ cfi: a.cfi, color: a.color, style: a.style })))
-}
-
 const {
   readerLoading,
   readerError,
@@ -1100,7 +1085,6 @@ const {
 
   if (isTtsAvailable && !isRetry) void loadUserPreferences().catch(() => {})
 
-  drawnAnnotationCfis.clear()
   await customFonts.fetchAllFonts().catch(tolerateUnreachable)
   await refreshFontFaces()
 
@@ -1148,21 +1132,21 @@ const {
   if (!showOpenedBook()) return
   setChapters(getChapters())
   sectionFractions.value = getSectionFractions()
-  // Brings this book's highlights and bookmarks up to date from the server before drawing them,
-  // but only for a moment: a server that is slow to fail must not hold back a readable book, and
-  // whatever arrives later is drawn then.
-  const refreshed = trackingEnabled.value ? trackOpenedBook(bookId, fileId) : Promise.resolve()
-  const refreshedInTime = await Promise.race([refreshed.then(() => true), delay(BOOK_REFRESH_WAIT_MS).then(() => false)])
+  const refresh = await refreshOpenedBook(bookId, fileId, trackingEnabled.value)
   await bookmarks.load(bookId, fileId)
   await annotations.load(bookId, fileId)
   if (bookmarks.loadError.value || annotations.loadError.value) toast.error(t('reader.toast.marksLoadFailed'))
-  drawNewAnnotations()
-  if (!refreshedInTime) {
-    void refreshed.then(async () => {
-      await annotations.load(bookId, fileId)
-      drawNewAnnotations()
-    })
+  const drawableAnnotations = annotations.annotations.value.filter((a): a is typeof a & { cfi: string } => a.cfi != null)
+  if (drawableAnnotations.length > 0) {
+    addAnnotations(
+      drawableAnnotations.map((a) => ({
+        cfi: a.cfi,
+        color: a.color,
+        style: a.style,
+      })),
+    )
   }
+  refresh.drawLate({ annotations: annotations.annotations, load: () => annotations.load(bookId, fileId), add: addAnnotations })
   marksDrawn.value = true
   void hydrateSidebarLocationMeta()
 
