@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import type { LocationQuery } from 'vue-router'
+import type { LocationQuery, RouteLocationNormalizedLoaded } from 'vue-router'
 import type { ReadStatus } from '@bookorbit/types'
 import { enterReaderEntry, markTrackedReaderEntry } from '../lib/reader-entry'
 
@@ -122,5 +122,28 @@ export function useReaderTracking(initialMode: ReaderMode, { entryPath }: Reader
     resolveFrom,
     whenResolved: () => ready,
     startTracking,
+  }
+}
+
+/** Tracking for the reader shell: decided by the route and by the read status of the book it opens. */
+export function useReaderRouteTracking(route: RouteLocationNormalizedLoaded) {
+  const tracking = useReaderTracking(readerModeOf(route.query.mode), { entryPath: route.path })
+  let settleReadStatus: (status: ReadStatus | null | undefined) => void = () => {}
+  tracking.resolveFrom(
+    new Promise((settled) => {
+      settleReadStatus = settled
+    }),
+  )
+  const formatReaderProps = computed(() => ({
+    peekMode: tracking.peeking.value,
+    loadsPosition: tracking.loadsPosition.value,
+    startTracking: tracking.startTracking,
+  }))
+
+  return {
+    ...tracking,
+    /** What the PDF, comic and audiobook readers need. They load their position as they mount, so mount them once `resolved`. */
+    formatReaderProps,
+    onBookSettled: (book: { readStatus?: { status: ReadStatus } | null } | null) => settleReadStatus(book?.readStatus?.status),
   }
 }

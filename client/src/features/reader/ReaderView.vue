@@ -20,7 +20,7 @@ import { useReaderSettings } from './shared/composables/useReaderSettings'
 import { refreshOpenedBook } from './shared/lib/opened-book-refresh'
 import { tolerateUnreachable, useReaderSetup } from './shared/composables/useReaderSetup'
 import { useEndCard } from './shared/composables/useEndCard'
-import { readerModeOf, useReaderTracking } from './shared/composables/useReaderTracking'
+import { useReaderRouteTracking } from './shared/composables/useReaderTracking'
 import { useCustomFonts } from './epub/composables/useCustomFonts'
 import { useVisibility } from './shared/composables/useVisibility'
 import { useWakeLock } from './shared/composables/useWakeLock'
@@ -69,7 +69,7 @@ import CbzReaderView from './cbz/CbzReaderView.vue'
 import AudiobookReaderView from './audiobook/AudiobookReaderView.vue'
 import type { ReaderState } from './epub/composables/useReaderState'
 import type { FoliateLocationContext, FoliateRenderer } from './epub/composables/useFoliate'
-import type { EpubReaderSettings, ReadStatus } from '@bookorbit/types'
+import type { EpubReaderSettings } from '@bookorbit/types'
 import { findMatchingCfiRange } from './epub/utils'
 import { getFormatGroup } from '@bookorbit/types'
 import { resolveReaderResumeTarget } from '@/lib/reading-checkpoint'
@@ -89,6 +89,17 @@ const { coverUrl } = useCoverVersions()
 const bookId = Number(route.params.bookId)
 const fileId = Number(route.params.fileId)
 const fileFormat = (route.query.format as string) || 'epub'
+const {
+  trackingEnabled,
+  peeking: isPeekMode,
+  loadsPosition,
+  resolved: trackingResolved,
+  whenResolved,
+  startTracking,
+  formatReaderProps,
+  onBookSettled,
+} = useReaderRouteTracking(route)
+const bookMeta = useReaderPageTitle(bookId, onBookSettled)
 const isIosHomeScreen = isIosHomeScreenApp()
 const normalizedFileFormat = fileFormat.toLowerCase()
 const isAudioFormat = getFormatGroup(fileFormat) === 'audio'
@@ -98,16 +109,6 @@ const isComicFormat = fileFormat === 'cbz' || fileFormat === 'cbr' || fileFormat
 // PDF, comic and audiobook files open in their own readers, which own their lifecycle and their keys.
 const isSpecializedReader = isAudioFormat || isPdfFormat || isComicFormat
 const pageImageSource = isDjvuFormat ? 'djvu' : 'cbz'
-const tracking = useReaderTracking(readerModeOf(route.query.mode), { entryPath: route.path })
-const { trackingEnabled, peeking, loadsPosition, resolved: trackingResolved } = tracking
-// Specialized readers load their saved position as they mount, so they mount once this has settled.
-let settleReadStatus: (status: ReadStatus | null | undefined) => void = () => {}
-tracking.resolveFrom(
-  new Promise((settled) => {
-    settleReadStatus = settled
-  }),
-)
-const bookMeta = useReaderPageTitle(bookId, (book) => settleReadStatus(book?.readStatus?.status))
 const isTtsAvailable = normalizedFileFormat === 'epub'
 
 const containerRef = ref<HTMLElement | null>(null)
@@ -294,7 +295,7 @@ function toggleHelpModal() {
 }
 
 async function startTrackedReading() {
-  const query = tracking.startTracking(route.query)
+  const query = startTracking(route.query)
   await router.replace({ name: 'reader', params: route.params, query })
   await nextTick()
   await progress.save()
@@ -1059,7 +1060,7 @@ const {
   await customFonts.fetchAllFonts().catch(tolerateUnreachable)
   await refreshFontFaces()
 
-  await tracking.whenResolved()
+  await whenResolved()
   await progress.load()
 
   await bookSettings.load().catch(tolerateUnreachable)
@@ -1442,31 +1443,9 @@ onUnmounted(() => {
     <div class="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
     <p class="text-sm text-muted-foreground">{{ t('reader.loadingBook') }}</p>
   </div>
-  <PdfV4ReaderView
-    v-else-if="isPdfFormat"
-    :bookId="bookId"
-    :fileId="fileId"
-    :peek-mode="peeking"
-    :loads-position="loadsPosition"
-    :start-tracking="tracking.startTracking"
-  />
-  <CbzReaderView
-    :source="pageImageSource"
-    v-else-if="isComicFormat"
-    :bookId="bookId"
-    :fileId="fileId"
-    :peek-mode="peeking"
-    :loads-position="loadsPosition"
-    :start-tracking="tracking.startTracking"
-  />
-  <AudiobookReaderView
-    v-else-if="isAudioFormat"
-    :bookId="bookId"
-    :fileId="fileId"
-    :peek-mode="peeking"
-    :loads-position="loadsPosition"
-    :start-tracking="tracking.startTracking"
-  />
+  <PdfV4ReaderView v-else-if="isPdfFormat" :bookId="bookId" :fileId="fileId" v-bind="formatReaderProps" />
+  <CbzReaderView v-else-if="isComicFormat" :bookId="bookId" :fileId="fileId" v-bind="formatReaderProps" :source="pageImageSource" />
+  <AudiobookReaderView v-else-if="isAudioFormat" :bookId="bookId" :fileId="fileId" v-bind="formatReaderProps" />
   <div
     v-else
     class="fixed inset-0 flex overflow-hidden"
@@ -1483,7 +1462,7 @@ onUnmounted(() => {
         :isBookmarked="bookmarks.isCurrentCfiBookmarked.value"
         :settings-open="showSettings"
         :footerRight="state.footerRight"
-        :peek-mode="peeking"
+        :peek-mode="isPeekMode"
         :isTtsActive="isTtsActive || (mediaOverlay.isActive.value && mediaOverlay.isPlaying.value)"
         :isTtsAvailable="isTtsAvailable"
         :isMediaOverlay="isMediaOverlayAvailable"
