@@ -10,12 +10,13 @@ import { flushProgressBeforeNavigation } from './shared/lib/bounded-progress-flu
 import { useReaderProgress, type NewerPosition } from './shared/composables/useReaderProgress'
 import { useReadingSession } from './shared/composables/useReadingSession'
 import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
-import { RUNNING_TEXT_SETTING_KEYS, useReaderState } from './epub/composables/useReaderState'
+import { useReaderState } from './epub/composables/useReaderState'
 import { usePageLines } from './epub/composables/usePageLines'
+import { restylesBook, setStateFields, usePageLineSettings } from './epub/composables/usePageLineSettings'
 import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import ReaderStatusBar from './shared/status-bar/ReaderStatusBar.vue'
 import { isIosHomeScreenApp } from './shared/status-bar/home-screen'
-import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
+import { useReaderSettings } from './shared/composables/useReaderSettings'
 import { refreshOpenedBook } from './shared/lib/opened-book-refresh'
 import { tolerateUnreachable, useReaderSetup } from './shared/composables/useReaderSetup'
 import { useEndCard } from './shared/composables/useEndCard'
@@ -33,7 +34,6 @@ import { useSearch, type FoliateView } from './epub/composables/useSearch'
 import { useReaderSelection } from './epub/composables/useReaderSelection'
 import { useReaderSidebarPin } from './epub/composables/useReaderSidebarPin'
 import { useReaderKeyboardShortcuts } from './epub/composables/useReaderKeyboardShortcuts'
-import { usePhoneSideMarginRefresh } from './layout/usePhoneSideMargin'
 import { useFoliateTts } from '@/features/tts/composables/useFoliateTts'
 import { useTtsPlayer } from '@/features/tts/composables/useTtsPlayer'
 import { useTtsMiniPlayerUi } from '@/features/tts/composables/useTtsMiniPlayerUi'
@@ -121,9 +121,6 @@ const sidebarLocationMetaByCfi = ref<Record<string, { chapterTitle: string | nul
 let sidebarLocationResolveSeq = 0
 
 const bookSettings = useReaderSettings(fileId, fileFormat)
-// In-reader changes become the account default so they carry to the next chapter file; the
-// settings panel can narrow them to this book only.
-const settingsScope = ref<ReaderSettingsScope>('all')
 // False when overrideBookFormatting is off and the book has no per-book delta.
 // Prevents injecting any CSS so the book renders with its own embedded styles.
 const shouldApplyStyles = ref(true)
@@ -134,7 +131,6 @@ const {
   activeMode,
   isDark,
   applyToRenderer,
-  applyLayoutToRenderer,
   setFontSize,
   setLineHeight,
   setParagraphSpacing,
@@ -146,8 +142,6 @@ const {
   setFontStyle,
   setMaxColumnCount,
   setGap,
-  setVerticalMargin,
-  setInformationDisplay,
   setMaxInlineSize,
   setMaxBlockSize,
   setJustify,
@@ -156,9 +150,6 @@ const {
   setThemeName,
   setFlow,
   setFixedLayoutSpread,
-  setRunningHead,
-  setFooterLeft,
-  setFooterRight,
   setFontFaceCSS,
 } = readerState
 
@@ -853,7 +844,7 @@ function onApplyStylesHandler(renderer: FoliateRenderer) {
   if (shouldApplyStyles.value) {
     applyToRenderer(renderer, isFixedLayout.value ? { flow: 'paginated' } : undefined)
   } else {
-    applyLayoutToRenderer(renderer, isFixedLayout.value ? { flow: 'paginated' } : undefined)
+    applyLayout(renderer)
   }
 }
 
@@ -999,6 +990,12 @@ const {
   endCard.request,
 )
 
+const { settingsScope, setSettingsScope, pageLineSetters, seedPageLines, applyLayout } = usePageLineSettings({
+  readerState,
+  getRenderer,
+  isFixedLayout,
+})
+
 watch(hasMediaOverlay, (available) => {
   if (available && isTtsAvailable) void loadMediaOverlayPlaylist()
 })
@@ -1067,29 +1064,16 @@ const {
 
   await bookSettings.load().catch(tolerateUnreachable)
   const effective = bookSettings.effective.value as EpubReaderSettings
-  // These only change what the lines around the page say, so they apply whether or not the
-  // reader's styles override the book's.
-  if (effective.runningHead) setRunningHead(effective.runningHead)
-  if (effective.footerLeft) setFooterLeft(effective.footerLeft)
-  if (effective.footerRight) setFooterRight(effective.footerRight)
-  setInformationDisplay(effective.informationDisplay ?? 'full')
-  setVerticalMargin(effective.verticalMargin ?? 24)
-  setGap(effective.gap)
-  setFlow(effective.flow)
+  seedPageLines(effective)
   if (effective.overrideBookFormatting) {
     shouldApplyStyles.value = true
     seedState(effective)
+  } else if (bookSettings.isCustomized.value) {
+    const delta = bookSettings.bookDelta.value as Partial<ReaderState>
+    shouldApplyStyles.value = restylesBook(delta)
+    setStateFields(epubSetters, delta)
   } else {
-    // Without the override, a book with no per-book changes renders its own styles, so a change saved
-    // only as the default would not show up here: keep changes scoped to this book instead.
-    settingsScope.value = 'book'
-    if (bookSettings.isCustomized.value) {
-      const delta = bookSettings.bookDelta.value as Partial<ReaderState>
-      shouldApplyStyles.value = Object.keys(delta).some((key) => !RUNNING_TEXT_SETTING_KEYS.has(key as keyof ReaderState))
-      setStateFields(delta)
-    } else {
-      shouldApplyStyles.value = false
-    }
+    shouldApplyStyles.value = false
   }
 
   const deepLinkCfi = typeof route.query.cfi === 'string' ? route.query.cfi : null
@@ -1163,8 +1147,6 @@ const epubSetters: Record<string, (v: unknown) => void> = {
   fontStyle: (v) => setFontStyle(v as EpubReaderSettings['fontStyle']),
   maxColumnCount: (v) => setMaxColumnCount(v as number),
   gap: (v) => setGap(v as number),
-  verticalMargin: (v) => setVerticalMargin(v as number),
-  informationDisplay: (v) => setInformationDisplay(v as NonNullable<EpubReaderSettings['informationDisplay']>),
   maxInlineSize: (v) => setMaxInlineSize(v as number),
   maxBlockSize: (v) => setMaxBlockSize(v as number),
   justify: (v) => setJustify(v as boolean),
@@ -1173,21 +1155,15 @@ const epubSetters: Record<string, (v: unknown) => void> = {
   themeName: (v) => setThemeName(v as string),
   flow: (v) => setFlow(v as 'paginated' | 'scrolled'),
   fixedLayoutSpread: (v) => setFixedLayoutSpread(v as EpubReaderSettings['fixedLayoutSpread']),
-  runningHead: (v) => setRunningHead(v as ReaderState['runningHead']),
-  footerLeft: (v) => setFooterLeft(v as ReaderState['footerLeft']),
-  footerRight: (v) => setFooterRight(v as ReaderState['footerRight']),
-}
-
-function setStateFields(partial: Partial<ReaderState>) {
-  for (const [key, value] of Object.entries(partial)) {
-    epubSetters[key]?.(value)
-  }
+  ...pageLineSetters,
 }
 
 // Applies settings to reactive refs (and renderer if open) without touching the delta.
 // Used for initial seeding on mount.
 function seedState(partial: Partial<ReaderState>) {
-  setStateFields(partial)
+  for (const [key, value] of Object.entries(partial)) {
+    epubSetters[key]?.(value)
+  }
   const renderer = getRenderer()
   if (renderer) applyToRenderer(renderer, isFixedLayout.value ? { flow: 'paginated' } : undefined)
 }
@@ -1206,13 +1182,12 @@ async function reopenEpubAtCurrentLocation() {
 // opted in); a change to the lines around the page does not touch the book, so it leaves that alone.
 async function applyUpdate(partial: Partial<ReaderState>) {
   const shouldReopenForSpread = partial.fixedLayoutSpread !== undefined && partial.fixedLayoutSpread !== state.value.fixedLayoutSpread
-  if (Object.keys(partial).some((key) => !RUNNING_TEXT_SETTING_KEYS.has(key as keyof ReaderState))) {
+  if (restylesBook(partial)) {
     shouldApplyStyles.value = true
     seedState(partial)
   } else {
-    setStateFields(partial)
-    const renderer = getRenderer()
-    if (renderer) applyLayoutToRenderer(renderer, isFixedLayout.value ? { flow: 'paginated' } : undefined)
+    setStateFields(epubSetters, partial)
+    applyLayout()
   }
   bookSettings.updateSettings(partial, settingsScope.value)
   if (shouldReopenForSpread) {
@@ -1230,18 +1205,6 @@ async function resetSettings() {
   if (state.value.fixedLayoutSpread !== previousSpread) {
     await reopenEpubAtCurrentLocation()
   }
-}
-
-usePhoneSideMarginRefresh(
-  () => state.value.gap,
-  () => {
-    const renderer = getRenderer()
-    if (renderer) applyLayoutToRenderer(renderer, isFixedLayout.value ? { flow: 'paginated' } : undefined)
-  },
-)
-
-function setSettingsScope(scope: ReaderSettingsScope) {
-  settingsScope.value = scope
 }
 
 function setSettingsOpen(open: boolean) {
