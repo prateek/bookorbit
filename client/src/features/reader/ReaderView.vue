@@ -11,10 +11,7 @@ import { useReaderProgress, type NewerPosition } from './shared/composables/useR
 import { useReadingSession } from './shared/composables/useReadingSession'
 import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
 import { RUNNING_TEXT_SETTING_KEYS, useReaderState } from './epub/composables/useReaderState'
-import { useRunningText } from './epub/composables/useRunningText'
-import { useReadingPace } from './shared/composables/useReadingPace'
-import { joinFoot } from './shared/lib/running-text'
-import { readerChromeThemeStyle } from './epub/composables/readerPageContext'
+import { usePageLines } from './epub/composables/usePageLines'
 import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import ReaderStatusBar from './shared/status-bar/ReaderStatusBar.vue'
 import { isIosHomeScreenApp } from './shared/status-bar/home-screen'
@@ -183,8 +180,7 @@ const progress = useReaderProgress(bookId, fileId, elapsedMinutes, 0, {
   onNarrationMovedBack: handleNarrationMovedBack,
   loadsPosition,
 })
-const { cfi, chapterTitle, sectionIndex, totalSections, fraction, sectionPage, sectionPages, sectionFraction, timeSection } = progress
-const pace = useReadingPace()
+const { cfi, chapterTitle, sectionIndex, totalSections, fraction, sectionPages } = progress
 
 const { user } = useAuth()
 const toolbarPinnedByDefault = useLocalStorage(
@@ -245,6 +241,17 @@ const endCard = useEndCard({
   openChapter,
 })
 
+const { toolbarTitle, footSummary, isScrolledText, bottomPadding, chromeStyle, cycleFooterMode, updatePageLines } = usePageLines({
+  state,
+  mode: activeMode,
+  book: bookMeta,
+  progress,
+  unreadAfter: endCard.unreadAfter,
+  isFixedLayout: () => isFixedLayout.value,
+  getRenderer: () => getRenderer(),
+  setFooterRight: (item) => void applyUpdate({ footerRight: item }),
+})
+
 function toggleSearch() {
   showSearch.value = !showSearch.value
 }
@@ -283,7 +290,7 @@ const { showHelpModal } = useReaderKeyboardShortcuts(
     toggleSearch,
     toggleBookmark: handleToggleBookmark,
     toggleFullscreen,
-    cycleFooterMode: cycleFooterRight,
+    cycleFooterMode,
     closePanel: closeAnyPanel,
     goToStart: () => navigateToFraction(0),
     goToEnd: () => navigateToFraction(1),
@@ -346,37 +353,6 @@ function handleTranslate() {
 
 const initialNavigationPending = ref(true)
 if (!isAudioFormat && !isPdfFormat && !isComicFormat) useReaderThemeColor(() => (shouldApplyStyles.value ? activeMode.value.bg : null))
-
-const runningText = useRunningText({
-  state,
-  mode: activeMode,
-  book: bookMeta,
-  chapterLabel: chapterTitle,
-  page: sectionPage,
-  pages: sectionPages,
-  chapterFraction: sectionFraction,
-  bookFraction: fraction,
-  minutesLeftInChapter: computed(() => (sectionFraction.value !== null ? pace.minutesAtPace(timeSection.value) : null)),
-  unreadAfter: endCard.unreadAfter,
-  onFootTap: cycleFooterRight,
-})
-
-const footSummary = computed(() => joinFoot(runningText.text.value))
-const isScrolledText = computed(() => state.value.flow === 'scrolled' && !isFixedLayout.value)
-const readerBottomPadding = computed(() => {
-  if (isScrolledText.value && state.value.informationDisplay === 'full' && footSummary.value) {
-    return 'pb-[calc(env(safe-area-inset-bottom)+1.75rem)]'
-  }
-  if (state.value.informationDisplay === 'progress' || (isScrolledText.value && state.value.informationDisplay === 'full')) {
-    return 'pb-[calc(env(safe-area-inset-bottom)+0.125rem)]'
-  }
-  return 'pb-[env(safe-area-inset-bottom)]'
-})
-const pageChromeStyle = computed(() => readerChromeThemeStyle(activeMode.value))
-
-function cycleFooterRight() {
-  void applyUpdate({ footerRight: runningText.nextFooterRight() })
-}
 
 const {
   foliateReady,
@@ -865,14 +841,12 @@ async function handlePlayFromCurrentPage() {
 
 function onRelocateHandler(detail: RelocateDetail) {
   progress.onRelocate(detail, relocationSource, sectionPagesOf(getRenderer()))
-  // Pages turned by read-aloud move at the voice's pace, not the reader's.
-  if (trackingEnabled.value && !isTtsActive.value && !mediaOverlay.isActive.value) pace.record(progress.timeTotal.value)
   onActivity()
   wakeLock.notifyActivity()
   endCard.onRelocate(getRenderer())
   bookmarks.setCfi(detail?.cfi ?? null)
   toc.setActiveHref(detail?.tocItem?.href ?? '')
-  runningText.render(getRenderer())
+  updatePageLines(trackingEnabled.value && !isTtsActive.value && !mediaOverlay.isActive.value)
 }
 
 function onApplyStylesHandler(renderer: FoliateRenderer) {
@@ -1258,8 +1232,6 @@ async function resetSettings() {
   }
 }
 
-watch([runningText.text, activeMode, () => state.value.fontSize], () => runningText.render(getRenderer()))
-
 usePhoneSideMarginRefresh(
   () => state.value.gap,
   () => {
@@ -1543,8 +1515,8 @@ onUnmounted(() => {
     <div class="relative isolate flex min-w-0 flex-1 flex-col">
       <ReaderStatusBar :color="shouldApplyStyles && !showSidebar && !showSearch ? activeMode.bg : null" />
       <ReaderHeader
-        :chapterTitle="runningText.toolbarTitle.value.chapter"
-        :seriesTitle="runningText.toolbarTitle.value.series"
+        :chapterTitle="toolbarTitle.chapter"
+        :seriesTitle="toolbarTitle.series"
         :isBookmarked="bookmarks.isCurrentCfiBookmarked.value"
         :settings-open="showSettings"
         :footerRight="state.footerRight"
@@ -1564,7 +1536,7 @@ onUnmounted(() => {
         @update:settings-open="setSettingsOpen"
         @toggleFullscreen="toggleFullscreen"
         @toggleHelp="toggleHelpModal"
-        @cycleFooterMode="cycleFooterRight"
+        @cycleFooterMode="cycleFooterMode"
         @startReading="startTrackedReading"
         @startTts="handleStartListen"
         @togglePin="togglePinned"
@@ -1613,14 +1585,14 @@ onUnmounted(() => {
         <div
           ref="containerRef"
           class="absolute inset-0 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
-          :class="[readerBottomPadding, { 'pt-[var(--reader-top-inset)]': !isPinned }]"
+          :class="[bottomPadding, { 'pt-[var(--reader-top-inset)]': !isPinned }]"
         />
         <Transition name="bookmark-fade">
           <div
             v-if="bookmarks.isCurrentCfiBookmarked.value"
             class="pointer-events-none absolute start-8 z-30"
             :class="isPinned ? 'top-0' : 'top-[var(--reader-top-inset)]'"
-            :style="pageChromeStyle"
+            :style="chromeStyle"
             aria-hidden="true"
           >
             <div class="h-14 w-7 bg-primary" style="clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)" />
@@ -1911,7 +1883,7 @@ onUnmounted(() => {
         @seek="navigateToFraction"
       />
 
-      <ReaderEndCard :end-card="endCard" :style="pageChromeStyle" />
+      <ReaderEndCard :end-card="endCard" :style="chromeStyle" />
     </div>
 
     <ReaderSidebar
