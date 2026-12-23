@@ -6,12 +6,13 @@ root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com GIT_COMMITTER_DATE=2026-01-02T03:04:05Z
 
-# The stub serves runs.json, newest run first, through the filters land.sh passes to gh.
+# The stub serves runs.json, newest run first, through the filters land.sh passes to gh. Like gh, it
+# applies the filter to each page of a paginated response separately.
 mkdir "$root/bin"
 cat >"$root/bin/gh" <<'G'
 #!/usr/bin/env bash
 set -euo pipefail
-verb="$2" id="$3" commit="" limit=20 query=.
+verb="$1 $2" commit="" limit=20 query=.
 while [ $# -gt 0 ]; do
   case "$1" in
     --commit) commit="$2"; shift ;;
@@ -20,23 +21,29 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-if [ "$verb" = list ]; then
-  jq --arg commit "$commit" --argjson limit "$limit" '[.[] | select(.headSha == $commit)][:$limit]' "$RUNS" | jq -r "$query"
+if [ "$verb" = "run list" ]; then
+  [ -z "${GH_ANY_COMMIT:-}" ] || commit=""
+  jq --arg commit "$commit" --argjson limit "$limit" '[.[] | select($commit == "" or .headSha == $commit)][:$limit]' "$RUNS" | jq -r "$query"
 else
-  jq --argjson id "$id" '.[] | select(.databaseId == $id)' "$RUNS" | jq -r "$query"
+  id="${verb#*/runs/}"
+  jq -c --argjson id "${id%%/*}" '.[] | select(.databaseId == $id) | .jobs | range(0; length; 2) as $i | {jobs: .[$i:$i + 2]}' "$RUNS" | jq -r "$query"
 fi
 G
 chmod +x "$root/bin/gh"
 export PATH="$root/bin:$PATH" RUNS="$root/runs.json"
 checks='Checks (server),Checks (client)'
-full="Image,$checks,e2e (app-smoke, App Smoke / 30) / E2E - App Smoke"
+app='e2e (app; App; 30) / E2E - App'
+sync_suite='e2e (sync; Sync; 45) / E2E - Sync'
+full="Image,$checks,$app,$sync_suite"
 runs=0
 no_runs() { echo '[]' >"$RUNS"; }
+# A job is <name>[=<conclusion>[@<attempt>]], by default a success in the first attempt. Its name has ";" for ",".
 ran() { # <sha> <branch> <event> <status> <conclusion> <comma-separated jobs>
   runs=$((runs + 1))
   jq --argjson id "$runs" --arg sha "$1" --arg branch "$2" --arg event "$3" --arg status "$4" --arg conclusion "$5" --arg jobs "$6" \
     '[{databaseId: $id, headSha: $sha, headBranch: $branch, event: $event, status: $status, conclusion: $conclusion,
-       jobs: ($jobs | split(",") | map({name: ., conclusion: "success"}))}] + .' "$RUNS" >"$RUNS.next"
+       jobs: ($jobs | split(",") | map(capture("^(?<name>[^=]+)(=(?<conclusion>[a-z]+))?(@(?<attempt>[0-9]+))?$")
+         | {name: (.name | gsub(";"; ",")), conclusion: (.conclusion // "success"), run_attempt: (.attempt // "1" | tonumber)}))}] + .' "$RUNS" >"$RUNS.next"
   mv "$RUNS.next" "$RUNS"
 }
 no_runs
@@ -62,6 +69,11 @@ fails() { # <expected message> <land.sh arguments>...
 }
 expect() { [[ "$1" == "$2" ]] || { echo "expected $2, got $1" >&2; exit 1; }; }
 
+mkdir -p scripts/e2e
+cat >scripts/e2e/list-matrix.mjs <<'M'
+process.stdout.write(JSON.stringify([{ id: "app", name: "App", timeout: 30 }, { id: "sync", name: "Sync", timeout: 45 }]));
+M
+git add scripts
 commit upstream-1; git tag v1.0.0; git push -q upstream main v1.0.0; git push -q origin main
 git switch -qc downstream; commit ours-1; git push -q origin downstream; old="$(git rev-parse HEAD)"
 git switch -q main; commit upstream-2; git tag v1.1.0; commit upstream-3; git push -q upstream main v1.1.0
@@ -74,14 +86,25 @@ ran "$new" "$sync" push completed failure "$full"
 fails "has not passed" sync "$sync" "$old" --push
 ran "$new" "$sync" push in_progress "" "$full"
 fails "has not passed" sync "$sync" "$old" --push
-ran "$new" "$sync" push completed success "Checks (server)"
-fails "did not run a job named: Image" sync "$sync" "$old" --push
-ran "$new" "$sync" push completed success "Image,$checks"
-fails "did not run a job named: / E2E" sync "$sync" "$old" --push
+# Every job of a full run has to be there and have passed, whatever the run as a whole says.
+for job in Image 'Checks (server)' 'Checks (client)' "$app" "$sync_suite"; do
+  rest=",$full,"; rest="${rest/",$job,"/,}"; rest="${rest#,}"; rest="${rest%,}"
+  ran "$new" "$sync" push completed success "$rest"
+  fails "no passing job for:"$'\n'"${job//;/,}" sync "$sync" "$old" --push
+  ran "$new" "$sync" push completed success "$rest,$job=skipped"
+  fails "no passing job for:"$'\n'"${job//;/,}" sync "$sync" "$old" --push
+done
+ran "$new" "$sync" push completed success "$checks,$app,$sync_suite,e2e (cover; Image; 30) / E2E - Image"
+fails "no passing job for:"$'\n'"Image" sync "$sync" "$old" --push
+ran "$new" "$sync" push completed success "$full,$app=failure@2"
+fails "no passing job for:" sync "$sync" "$old" --push
 no_runs
 ran "$new" "$sync" pull_request completed success "$full"
 fails "has not passed (no run)" sync "$sync" "$old" --push
-ran "$new" "$sync" push completed success "$full"
+ran "$old" "$sync" push completed success "$full"
+GH_ANY_COMMIT=1 fails "has not passed (no run)" sync "$sync" "$old" --push
+# A rerun of the failed suite passes the run and leaves the other suites with their first attempt.
+ran "$new" "$sync" push completed success "Image,$checks,$app=failure,$sync_suite,$app=success@2"
 ran "$new" "$sync" pull_request completed success "$checks"
 fails "downstream moved" sync "$sync" v1.0.0 --push
 git switch -qc prateek/sync-merge "$old"; git merge -q --no-edit v1.1.0; git push -q origin prateek/sync-merge
@@ -115,6 +138,10 @@ git commit -q --amend -m squashed; git push -q origin HEAD:downstream
 squashed="$(git rev-parse HEAD)"
 ran "$squashed" downstream push completed failure "$checks"
 fails "on downstream has not passed" release --push
+for job in 'Checks (server)' 'Checks (client)'; do
+  ran "$squashed" downstream push completed success "$checks,$job=skipped@2"
+  fails "on downstream has no passing job for:"$'\n'"$job" release --push
+done
 ran "$squashed" downstream push completed success "$checks"
 fails "on prateek/sync-* has not passed (no run)" release --push
 ran "$squashed" prateek/topic workflow_dispatch completed success "$full"
@@ -122,11 +149,15 @@ fails "on prateek/sync-* has not passed (no run)" release --push
 ran "$squashed" prateek/sync-release-1 pull_request completed success "$full"
 fails "on prateek/sync-* has not passed (no run)" release --push
 ran "$squashed" prateek/sync-release-1 push completed success "Image,$checks"
-fails "did not run a job named: / E2E" release --push
+fails "no passing job for:" release --push
+ran "$squashed" prateek/sync-release-1 push completed success "Image,$checks,$app,$sync_suite=skipped"
+fails "no passing job for:"$'\n'"${sync_suite//;/,}" release --push
 ran "$squashed" prateek/sync-release-1 push completed success "$full"
 ran "$squashed" prateek/sync-release-1 push in_progress "" "$full"
 fails "on prateek/sync-* has not passed" release --push
 ran "$squashed" prateek/sync-release-1 push completed success "$full"
+# Runs on other branches do not push the one that counts out of reach.
+jq '[range(150) as $i | .[0] | .databaseId = 1000 + $i | .headBranch = "prateek/topic"] + .' "$RUNS" >"$RUNS.next"; mv "$RUNS.next" "$RUNS"
 "$land" release --push >/dev/null 2>&1
 expect "$(remote v1.1.0-prateek.2)" "$squashed"
 
@@ -140,7 +171,7 @@ git reset -q --hard v1.1.0; git checkout -q "$old" -- .; git commit -qm ours; gi
 folded="$(git rev-parse HEAD)"
 fails "has not passed (no run)" cleanup "$cleanup" "$old" --push
 ran "$folded" "$cleanup" push completed success "Image,$checks"
-fails "did not run a job named: / E2E" cleanup "$cleanup" "$old" --push
+fails "no passing job for:" cleanup "$cleanup" "$old" --push
 ran "$folded" "$cleanup" push completed success "$full"
 fails "land it with cleanup" sync "$cleanup" "$old" --push
 fails "downstream moved" cleanup "$cleanup" "$new" --push

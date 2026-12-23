@@ -15,8 +15,8 @@ sync     points downstream at <branch> and main at upstream/main, and tags the o
 cleanup  does the same for a branch that only folds or reorders our commits, and leaves main alone.
          Refused unless the branch has the same files and the same upstream base as downstream.
 release  tags downstream as the next v<upstream-version>-prateek.<n>. Pushing the tag publishes the
-         image, and production deploys it. Refused unless the image and end-to-end jobs passed on
-         that exact commit, in a run on a prateek/sync-* branch.
+         image, and production deploys it. Refused unless the image and every end-to-end suite
+         passed on that exact commit, in a run on a prateek/sync-* branch.
 
 All print what they would do and change nothing without --push.
 U
@@ -38,24 +38,35 @@ repo="${FORK_REPO:-prateek/bookorbit}"
 
 release_tags() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1; }
 
-# Pull request runs are ignored: they test GitHub's merge commit and skip the image and end-to-end jobs.
-# Job names are matched as substrings, because each end-to-end job's name includes its matrix values.
-require_passed() { # <sha> <branch, or prefix ending in *> <job>...
-  local sha="$1" branch="$2" match run job jobs
-  shift 2
-  match=".headBranch == \"$branch\""
-  [[ "$branch" != *'*' ]] || match="(.headBranch | startswith(\"${branch%'*'}\"))"
-  run="$(gh run list -R "$repo" --workflow fork.yml --commit "$sha" --limit 100 --json databaseId,status,conclusion,headBranch,headSha,event \
-    -q "[.[] | select(.headSha == \"$sha\" and .event != \"pull_request\" and $match)][0] | select(.) | \"\(.databaseId) \(.status) \(.conclusion)\"")"
-  [[ "$run" == *" completed success" ]] || die "the newest Fork run of ${sha:0:9} on $branch has not passed (${run:-no run})"
-  jobs="$(gh run view "${run%% *}" -R "$repo" --json jobs -q '.jobs[] | select(.conclusion == "success") | .name')"
-  for job in "$@"; do
-    grep -qF "$job" <<<"$jobs" || die "Fork run ${run%% *} of ${sha:0:9} did not run a job named: $job"
-  done
-  echo "Fork run ${run%% *} passed on ${sha:0:9} ($branch)"
+# The jobs fork.yml runs on a sync branch, named as GitHub names them. The suites come from the commit itself.
+full_run_jobs() { # <sha>
+  local dir suites
+  dir="$(mktemp -d)"
+  git archive "$1" scripts/e2e | tar -x -C "$dir"
+  suites="$(node "$dir/scripts/e2e/list-matrix.mjs")"
+  rm -rf "$dir"
+  printf '%s\n' Image "Checks (server)" "Checks (client)"
+  jq -er '.[] | "e2e (\(.id), \(.name), \(.timeout)) / E2E - \(.name)"' <<<"$suites"
 }
 
-full_run=(Image "Checks (server)" "Checks (client)" "/ E2E - ")
+# Pull request runs are ignored: they test GitHub's merge commit and skip the image and end-to-end jobs.
+# The newest run decides, even when an older one is rerun after it. A rerun of failed jobs keeps the
+# results of the others, so each job counts with its latest attempt.
+require_passed() { # <sha> <branch, or prefix ending in *> <job names, one per line>
+  local sha="$1" branch="$2" match run results missing
+  match=".headBranch == \"$branch\""
+  [[ "$branch" != *'*' ]] || match="(.headBranch | startswith(\"${branch%'*'}\"))"
+  run="$(gh run list -R "$repo" --workflow fork.yml --commit "$sha" --limit 1000 --json databaseId,status,conclusion,headBranch,headSha,event \
+    -q "[.[] | select(.headSha == \"$sha\" and .event != \"pull_request\" and $match)][0] | select(.) | \"\(.databaseId) \(.status) \(.conclusion)\"")"
+  [[ "$run" == *" completed success" ]] || die "the newest Fork run of ${sha:0:9} on $branch has not passed (${run:-no run})"
+  # GitHub answers 502 when asked for 100 of these jobs at once.
+  results="$(gh api "repos/$repo/actions/runs/${run%% *}/jobs?filter=all&per_page=30" --paginate -q '.jobs[] | "\(.run_attempt)\t\(.conclusion)\t\(.name)"')"
+  missing="$(LC_ALL=C comm -23 <(LC_ALL=C sort -u <<<"$3") <(awk -F '\t' '
+    $1 > attempt[$3] || ($1 == attempt[$3] && $2 != "success") { attempt[$3] = $1; result[$3] = $2 }
+    END { for (name in result) if (result[name] == "success") print name }' <<<"$results" | LC_ALL=C sort))"
+  [[ -z "$missing" ]] || die "Fork run ${run%% *} of ${sha:0:9} on $branch has no passing job for:"$'\n'"$missing"
+  echo "Fork run ${run%% *} passed on ${sha:0:9} ($branch), $(wc -l <<<"$3" | tr -d ' ') required jobs"
+}
 
 # The name must not start with "v": fork.yml publishes and production deploys from tags that do.
 archive_tag() { # <sha>
@@ -96,7 +107,8 @@ case "${args[0]:-}" in
     else
       [[ "$new_base" != "$old_base" ]] || die "$branch is on the same upstream base as downstream; land it with cleanup"
     fi
-    require_passed "$new" "$branch" "${full_run[@]}"
+    jobs="$(full_run_jobs "$new")"
+    require_passed "$new" "$branch" "$jobs"
     echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$base" ^upstream/main) commits of ours on $base"
     archive="$(archive_tag "$old")"
     echo "old downstream: $archive"
@@ -116,8 +128,9 @@ case "${args[0]:-}" in
     if grep -q "^$sha" <<<"$tags"; then die "downstream is already released"; fi
     last="$(sed -nE 's/.*-prateek\.([0-9]+)$/\1/p' <<<"$tags" | sort -n | tail -n 1)"
     tag="$base-prateek.$((${last:-0} + 1))"
-    require_passed "$sha" downstream "Checks (server)" "Checks (client)"
-    require_passed "$sha" 'prateek/sync-*' "${full_run[@]}"
+    jobs="$(full_run_jobs "$sha")"
+    require_passed "$sha" downstream $'Checks (server)\nChecks (client)'
+    require_passed "$sha" 'prateek/sync-*' "$jobs"
     echo "$tag -> ${sha:0:9} $(git log -1 --format=%s "$sha")"
     run_push origin "$sha:refs/tags/$tag"
     ;;
