@@ -37,6 +37,42 @@ L
 chmod +x "$root/bin/gh" "$root/bin/land"
 land="$root/bin/land"
 export PATH="$root/bin:$PATH" RUNS="$root/runs.json"
+
+# Stands in front of every command land.sh runs. The one whose command line is $FAULT does its work and
+# prints its output, and then reports failure. Commands that one starts itself run as usual.
+mkdir "$root/faults"
+cat >"$root/faults/fault" <<'F'
+#!/usr/bin/env bash
+tool="${0##*/}"
+PATH="${PATH#*:}"
+line="$tool $*"
+line="${line//$'\n'/ }"
+if [[ "$line" =~ /tmp\.[A-Za-z0-9]+($|[[:space:]/]) && "$tool" != git ]]; then line="${line//${BASH_REMATCH[0]}/ TMP }"; fi
+printf '%s\n' "$line" >>"$CALLS"
+"$tool" "$@"
+status=$?
+[[ "$line" != "$FAULT" ]] || exit 3
+exit "$status"
+F
+chmod +x "$root/faults/fault"
+for tool in awk comm cut gh git jq mktemp node sed sort tail tar wc; do ln -s fault "$root/faults/$tool"; done
+export CALLS="$root/calls"
+
+# Whatever single command fails, the run has to be refused, even when the command printed something usable.
+refuses_every_fault() { # <land.sh arguments>...
+  local before call out
+  before="$(state)"
+  : >"$CALLS"
+  FAULT="" PATH="$root/faults:$PATH" "$land" "$@" >/dev/null
+  sort -u "$CALLS" >"$root/plan"
+  while IFS= read -r call <&3; do
+    if out="$(FAULT="$call" PATH="$root/faults:$PATH" "$land" "$@" 2>&1)"; then
+      echo "accepted although this failed: $call" >&2; echo "$out" >&2; exit 1
+    fi
+  done 3<"$root/plan"
+  expect "$(state)" "$before"
+}
+
 checks='Checks (server),Checks (client)'
 app='e2e (app; App; 30) / E2E - App'
 sync_suite='e2e (sync; Sync; 45) / E2E - Sync'
@@ -138,6 +174,17 @@ for name in downstream main; do
   git push -qf --no-follow-tags origin "$tip:refs/heads/$name"
 done
 
+# The commit's list of suites counts only when the script that prints it succeeds and lists some.
+one='[{ id: "app", name: "App", timeout: 30 }]'
+for list in "process.stdout.write(JSON.stringify($one)); process.exitCode = 1" 'process.stdout.write("[]")' \
+  'process.stdout.write("{}")' 'console.log(JSON.stringify([{ id: "app" }]))' \
+  "import { readFileSync } from 'node:fs'; readFileSync('$RUNS'); process.stdout.write(JSON.stringify($one))"; do
+  git switch -qC prateek/sync-list "$new"; echo "$list" >scripts/e2e/list-matrix.mjs; git commit -qam list; git push -qf origin prateek/sync-list
+  ran "$(git rev-parse HEAD)" prateek/sync-list push completed success "Image,$checks,$app"
+  fails "cannot list the end-to-end suites" sync prateek/sync-list "$old" --push
+done
+
+refuses_every_fault sync "$sync" "$old"
 before="$(state)"
 "$land" sync "$sync" "$old" >/dev/null
 expect "$(state)" "$before"
@@ -163,6 +210,7 @@ grep -q "during the checks" out || { cat out >&2; exit 1; }
 git push -qf --no-follow-tags origin "$new:refs/heads/downstream"
 expect "$(state)" "$before"
 "$land" release >/dev/null
+refuses_every_fault release
 expect "$(state)" "$before"
 "$land" release --push >/dev/null 2>&1
 expect "$(remote v1.1.0-prateek.1)" "$new"
@@ -218,6 +266,7 @@ fails "downstream moved" cleanup "$cleanup" "$new" --push
 git switch -qc prateek/sync-cleanup-merge "$old"; git merge -q --no-ff --no-edit -s ours "$folded"; git push -q origin prateek/sync-cleanup-merge
 fails "merge commits" cleanup prateek/sync-cleanup-merge "$old" --push
 
+refuses_every_fault cleanup "$cleanup" "$old"
 before="$(state)"
 "$land" cleanup "$cleanup" "$old" >/dev/null
 expect "$(state)" "$before"
