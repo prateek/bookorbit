@@ -1,6 +1,6 @@
 # Downstream fork
 
-`prateek/bookorbit` is a downstream fork of [bookorbit/bookorbit](https://github.com/bookorbit/bookorbit) that carries Prateek's changes on top of upstream releases and deploys them to his own instance. Keep the divergence small: when upstream ships an equivalent of a change we carry, take theirs and drop ours.
+`prateek/bookorbit` is a downstream fork of [bookorbit/bookorbit](https://github.com/bookorbit/bookorbit) that carries Prateek's changes on top of upstream releases and deploys them to his own instance. Keep the divergence small: when upstream ships an equivalent of a change we carry, take theirs and drop ours. [FORK-CHANGES.md](FORK-CHANGES.md) lists what we carry and when each part can go.
 
 ## Model
 
@@ -25,6 +25,7 @@ Every line we change in an upstream file is a conflict at the next release, and 
 - Before starting, check that upstream is not already shipping the same thing (`git fetch upstream`, then search `upstream/main`). If it lands later, take theirs and drop ours.
 - One commit is one logical change with its tests, buildable on its own, in an order where each commit stands on the ones before it: libraries first, then wiring, then the surface that uses them. When several commits touch one file, stage each commit's hunks separately (`git add -p`) so a shared file such as `client/src/main.ts` carries only that commit's seam. Write the body as the paragraph an upstream PR could reuse: what changed, why, and what stays out.
 - A change that only makes sense here (CI, this file, agent guidance, deploy config) uses the `fork` scope; everything else is written as if upstream will review it.
+- When a change adds, reshapes or removes something we carry, update its entry in [FORK-CHANGES.md](FORK-CHANGES.md) in the same PR.
 
 ## Sync with upstream
 
@@ -42,10 +43,10 @@ A clone needs the `upstream` remote (`git remote add upstream https://github.com
    - When `route-inventory/manifest.json` conflicts, resolve the `routes-*.json` chunks, take either side of the manifest, and run `node /tmp/bookorbit-fork/recount-routes.mjs`.
    - Check the packages the commit touches (type check, lint, and the nearby tests), so a mistake is fixed in the commit that owns it.
 
-   Done when `git log --oneline v3.14.0..HEAD` lists exactly our commits.
+   Done when `git log --oneline v3.14.0..HEAD` lists exactly our commits and [FORK-CHANGES.md](FORK-CHANGES.md) matches them: remove what was dropped, and check each "Drop when" against what the new release ships.
 
 5. If either side changed the schema or added a migration, run the [upgrade check](#check-the-upgrade) against a recent production backup.
-6. Push the branch. The Fork workflow runs the checks, builds the image and starts it, and runs upstream's end-to-end suites. A suite that fails on a [deliberate difference](#deliberate-differences) needs its assertion updated in the commit that owns the behavior; any other failure is a bug in the rebase until shown otherwise. Three upstream tests are known to fail now and then: `scanner-file-operations`, when the file watcher misses a rename under load; `metadata-cache`, in "clears one provider and then everything", when the background sweep that the test before it started deletes its rows; and the server unit test `cover-slot-reconciler`, which runs real ffmpeg. For those, confirm from the log that it is the same failure, then rerun it on the same commit with `gh run rerun <run-id> --failed`.
+6. Push the branch. The Fork workflow runs the checks, builds the image and starts it, and runs upstream's end-to-end suites. A suite that fails on a [deliberate difference](FORK-CHANGES.md#deliberate-differences) needs its assertion updated in the commit that owns the behavior; any other failure is a bug in the rebase until shown otherwise. Three upstream tests are known to fail now and then: `scanner-file-operations`, when the file watcher misses a rename under load; `metadata-cache`, in "clears one provider and then everything", when the background sweep that the test before it started deletes its rows; and the server unit test `cover-slot-reconciler`, which runs real ffmpeg. For those, confirm from the log that it is the same failure, then rerun it on the same commit with `gh run rerun <run-id> --failed`.
 7. Open a PR against `downstream` that lists the dropped commits, the commits whose behavior changed, the upgrade check's result, and the commit from step 2. GitHub reports conflicts and offers a merge button because the branch rewrites `downstream`; never use the button. Review our changes with `git range-diff <old-base>..origin/prateek/folded-v3.14.0 v3.14.0..<branch>`; comparing with the unfolded `downstream` would report every fold as a change.
 8. Have someone who did not do the rebase review the range-diff for our behavior lost in the merge. Then run the built image against the upgraded backup copy, with the container restrictions production uses, and at phone and desktop widths sign in, open the dashboard and statistics, check that the reader opens a book at its saved place and saves a new one, and open the screens with the most conflicts. Tests written for either side alone can all pass while the combination is wrong.
 
@@ -95,17 +96,6 @@ A release tags `downstream` as `v<upstream-version>-prateek.<n>`, where `<n>` st
 Before starting a library scan on production, check the files that have reading progress. A scan rehashes a file whose size or modification time differs from its `book_files` row, which is also what a copy or restore that changes modification times leads to. When the new hash differs from `file_hash`, the scan treats the file as replaced and clears its exact reading position, keeping the percentage and the last-read time. So compare size, `mtime` and hash for those files first; `file_hash` is KOReader's partial MD5 (`server/src/common/utils/file-hash.utils.ts`), which `md5sum` never matches. A release does not start a scan by itself.
 
 Landing and tagging run from a clone with Prateek's credentials. The Actions token cannot push upstream's changes to workflow files, and a tag it pushes starts no workflow.
-
-## Deliberate differences
-
-Upstream's tests and later refactors contradict these on purpose. Keep our behavior through a sync:
-
-- Recently Added folds a series into one entry. Magazine issues follow upstream's rule.
-- The Random shelf skips unnumbered chapters of a numbered series.
-- The next-book lookup also returns `unreadAfter`.
-- A library can count each series as one book (`count_series_as_one_book`). Upstream's newer queries do not know the setting, so at each sync search what upstream added for counts of finished books and apply it there.
-- EPUB resources are served `private, no-cache`.
-- `reading_sessions.book_file_id` is `ON DELETE SET NULL`, because production has already run that migration; upstream cascades. Deleting a file deletes the sessions that must go with it in code.
 
 ## Migrations
 
