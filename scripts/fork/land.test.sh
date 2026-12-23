@@ -237,4 +237,9 @@ fails "land it with sync" cleanup "$fixes" "$folded" --push
 "$land" sync "$fixes" "$folded" --push >/dev/null 2>&1
 expect "$(remote downstream)" "$(git rev-parse HEAD)"
 expect "$(remote main)" "$(git rev-parse main)"
+
+back=prateek/sync-back
+git switch -qc "$back" "$folded"; git push -q origin "$back"
+ran "$folded" "$back" push completed success "$full"
+fails "older upstream base" sync "$back" "$(remote downstream)" --push
 echo "land.sh: ok"

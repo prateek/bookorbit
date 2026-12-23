@@ -11,7 +11,7 @@ Usage: scripts/fork/land.sh sync <branch> <old-downstream-sha> [--push]
 sync     points downstream at <branch> and main at upstream/main, and tags the old downstream as
          archive/downstream-<commit date>-<sha>, in one atomic push.
          <old-downstream-sha> is the downstream commit the branch was rebased from; the push is
-         refused if downstream has moved since.
+         refused if downstream has moved since, or if the branch is on an older upstream base.
 cleanup  does the same for a branch that only folds or reorders our commits, and leaves main alone.
          Refused unless the branch has the same files and the same upstream base as downstream.
 release  tags downstream as the next v<upstream-version>-prateek.<n>. Pushing the tag publishes the
@@ -119,6 +119,7 @@ case "${args[0]:-}" in
       [[ "$(git rev-parse "$new^{tree}")" == "$(git rev-parse "$old^{tree}")" ]] || die "$branch changes files; git diff ${old:0:9} origin/$branch must be empty"
     else
       [[ "$new_base" != "$old_base" ]] || die "$branch is on the same upstream base as downstream; land it with cleanup"
+      ! git merge-base --is-ancestor "$new_base" "$old_base" || die "$branch is on an older upstream base than downstream; to go back, see Recovery in FORK.md"
     fi
     jobs="$(full_run_jobs "$new")"
     require_passed "$new" "$branch" "$jobs"
