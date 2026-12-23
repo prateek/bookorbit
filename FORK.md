@@ -31,7 +31,18 @@ Every line we change in an upstream file is a conflict at the next release, and 
 
 A sync rebases `downstream` onto upstream's newest release tag, on a branch, with a PR that carries the review. Sync each release as it ships: the longer the wait, the more upstream has rebuilt under our commits, and the more ships to production at once. `scripts/fork/upstream-status.sh` reports whether a release is waiting and how many files would conflict.
 
-A clone needs the `upstream` remote (`git remote add upstream https://github.com/bookorbit/bookorbit.git`) and `git config rerere.enabled true`. rerere keeps conflict resolutions per clone and replays them in later rebases. The examples below use `v3.14.0`.
+A clone needs the `upstream` remote and rerere, which records each conflict resolution and replays it in later rebases:
+
+```sh
+git remote add upstream https://github.com/bookorbit/bookorbit.git
+git config rerere.enabled true
+git config gc.rerereResolved 730
+git config gc.rerereUnresolved 90
+```
+
+By default Git drops a resolution that has gone unused for 60 days and an unfinished one after 15, which can fall between two syncs. The cache is `rr-cache` in the clone's Git directory and no push carries it, so back it up, and copy it into a new clone.
+
+The examples below use `v3.14.0`.
 
 1. Run `scripts/fork/upstream-status.sh`; it also fetches upstream's tags. To ship upstream fixes that no release carries yet, use `upstream/main` as the base and keep the newest release's version in the tag.
 2. Branch from `downstream` and note its commit, which landing needs: `git switch --no-track -c prateek/sync-v3.14.0 origin/downstream && git rev-parse HEAD`. CI recognizes a sync by the `prateek/sync-` prefix. Copy the scripts out with `cp -R scripts/fork/. /tmp/bookorbit-fork`: the rebase takes them out of the working tree until it replays the commit that adds them.
