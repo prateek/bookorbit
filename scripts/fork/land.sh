@@ -7,7 +7,8 @@ usage() {
 Usage: scripts/fork/land.sh sync <branch> <old-downstream-sha> [--push]
        scripts/fork/land.sh release [--push]
 
-sync     points downstream at <branch> and main at upstream/main, in one atomic push.
+sync     points downstream at <branch> and main at upstream/main, and tags the old downstream as
+         archive/downstream-<commit date>-<sha>, in one atomic push.
          <old-downstream-sha> is the downstream commit the branch was rebased from; the push is
          refused if downstream has moved since.
 release  tags downstream as the next v<upstream-version>-prateek.<n>. Pushing the tag publishes the
@@ -53,6 +54,11 @@ require_passed() { # <sha> <branch, or prefix ending in *> <job>...
 
 full_run=(Image "Checks (server)" "Checks (client)" "/ E2E - ")
 
+# The name must not start with "v": fork.yml publishes and production deploys from tags that do.
+archive_tag() { # <sha>
+  echo "archive/downstream-$(TZ=UTC git log -1 --date=short-local --format=%cd "$1")-${1:0:9}"
+}
+
 run_push() {
   if [[ "$push" == true ]]; then
     git push "$@"
@@ -76,10 +82,12 @@ case "${args[0]:-}" in
     [[ -z "$(git rev-list --merges "$new" "^$base" ^upstream/main)" ]] || die "$branch has merge commits of its own"
     require_passed "$new" "$branch" "${full_run[@]}"
     echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$base" ^upstream/main) commits of ours on $base"
+    archive="$(archive_tag "$old")"
+    echo "old downstream: $archive"
     run_push --atomic \
       "--force-with-lease=refs/heads/downstream:$old" \
       "--force-with-lease=refs/heads/main:$(git rev-parse origin/main)" \
-      origin "$new:refs/heads/downstream" "$(git rev-parse upstream/main):refs/heads/main"
+      origin "$new:refs/heads/downstream" "$(git rev-parse upstream/main):refs/heads/main" "$old:refs/tags/$archive"
     ;;
   release)
     [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 64; }

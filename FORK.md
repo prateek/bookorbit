@@ -9,7 +9,7 @@
 - Each of our commits is either upstreamable or fork-only:
   - An upstreamable commit is one logical change with its tests and nothing fork-specific, so it cherry-picks onto upstream as it stands.
   - A fork-only commit, such as this file or the fork workflow, uses the `fork` scope (`docs(fork):`, `ci(fork):`) and stays here.
-- Fold a fix into the commit it fixes with `git commit --fixup=<sha>` and `git rebase --autosquash <base>`, then push the rewritten branch with `git push --force-with-lease`.
+- Fold a fix into the commit it fixes with `git commit --fixup=<sha>` and `git rebase --autosquash <base>`, then push the rewritten topic branch with `git push --force-with-lease`. `downstream` itself is rewritten only through `land.sh`.
 - A schema change and its generated migration share one commit; see [Migrations](#migrations).
 - Work happens on topic branches off `downstream` (`prateek/<short-description>`), and PRs open against `downstream` on this fork. Nothing goes to `bookorbit/bookorbit` unless Prateek asks for that change to be sent; see [Send a change upstream](#send-a-change-upstream).
 - Land a PR with `gh pr merge <number> --rebase --match-head-commit <sha>` once the Fork workflow passes on that commit. A merge commit would break the linear stack that a sync rebases, and `land.sh` refuses one. Landing on `downstream` deploys nothing; only a [release](#cut-a-release) does.
@@ -52,7 +52,7 @@ Land other PRs before a sync starts or after it lands. If `downstream` moves in 
 
 ### Land a sync
 
-`scripts/fork/land.sh sync <branch> <old-downstream-commit>` checks that `downstream` is still at that commit, that the branch is a linear stack on an upstream release, and that the Fork workflow passed on its exact head, end-to-end suites included. It then prints the push that points `downstream` at the branch and `main` at `upstream/main`. Repeat it with `--push` to land. Done when the Fork workflow passes on `downstream` and `gh workflow list -R prateek/bookorbit` shows only Fork, since the new `main` can bring workflow files that start out active. GitHub marks the PR merged by itself.
+`scripts/fork/land.sh sync <branch> <old-downstream-commit>` checks that `downstream` is still at that commit, that the branch is a linear stack on an upstream release, and that the Fork workflow passed on its exact head, end-to-end suites included. It then prints one atomic push that points `downstream` at the branch and `main` at `upstream/main`, and tags the old `downstream` as `archive/downstream-<commit date>-<sha>`, so commits that no release tag holds stay reachable. Repeat it with `--push` to land. Done when the Fork workflow passes on `downstream` and `gh workflow list -R prateek/bookorbit` shows only Fork, since the new `main` can bring workflow files that start out active. GitHub marks the PR merged by itself.
 
 Branches cut from the old `downstream` need `git rebase --onto origin/downstream <old-downstream-commit>`.
 
@@ -159,7 +159,7 @@ The migration suites run much faster on a PostgreSQL started with `-c fsync=off`
 
 ## Recovery
 
-Release tags pin every shipped state. After a bad force push to `downstream`, take the previous SHA from the [Activity page](https://github.com/prateek/bookorbit/activity) and point the branch back:
+Release tags pin every shipped state, and `git ls-remote --tags origin 'archive/*'` lists the tip of `downstream` before each landing that rewrote it. Rewrite `downstream` only through `land.sh`, which makes that tag. An archive tag's name must never start with `v`, because pushing a release tag deploys. To undo a landing, take the previous SHA from its archive tag, or from the [Activity page](https://github.com/prateek/bookorbit/activity) after a push made by hand. Push the bad tip as an `archive/` tag too if anything on it is worth keeping, then point the branch back:
 
 ```sh
 gh api -X PATCH repos/prateek/bookorbit/git/refs/heads/downstream -f sha=<previous-sha> -F force=true

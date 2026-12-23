@@ -4,7 +4,7 @@ set -euo pipefail
 land="$(cd "$(dirname "$0")" && pwd)/land.sh"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
-export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com GIT_COMMITTER_DATE=2026-01-02T03:04:05Z
 
 # The stub serves runs.json, newest run first, through the filters land.sh passes to gh.
 mkdir "$root/bin"
@@ -90,7 +90,12 @@ fails "merge commits" sync prateek/sync-merge "$old" --push
 before="$(state)"
 "$land" sync "$sync" "$old" >/dev/null
 expect "$(state)" "$before"
+archive="archive/downstream-2026-01-02-${old:0:9}"
+git push -q origin "$new:refs/tags/$archive"
+fails "rejected" sync "$sync" "$old" --push
+git push -q origin ":refs/tags/$archive"
 "$land" sync "$sync" "$old" --push >/dev/null 2>&1
+expect "$(remote "$archive")" "$old"
 expect "$(remote downstream)" "$new"
 expect "$(remote main)" "$(git rev-parse main)"
 
