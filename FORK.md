@@ -90,7 +90,7 @@ After a sync or a cleanup lands, branches cut from the old `downstream` need `gi
 
 A release tags `downstream` as `v<upstream-version>-prateek.<n>`, where `<n>` starts at 1 for each upstream version and increments for each later release on the same one.
 
-1. Get a full CI run on the exact commit. A push to `downstream` runs only the checks, and a squash or rebase merge gives the commit a new SHA that the PR's runs do not cover. Unless a sync or cleanup just landed this commit, push it to a throwaway sync branch and wait for the run to pass:
+1. Fetch with `git fetch origin`, then get a full CI run on the exact commit. A push to `downstream` runs only the checks, and a squash or rebase merge gives the commit a new SHA that the PR's runs do not cover. Unless a sync or cleanup just landed this commit, push it to a throwaway sync branch and wait for the run to pass:
 
    ```sh
    git push --no-follow-tags origin "$(git rev-parse origin/downstream):refs/heads/prateek/sync-release-<version>"

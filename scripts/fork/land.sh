@@ -39,7 +39,12 @@ repo="${FORK_REPO:-prateek/bookorbit}"
 # A short name such as origin/downstream would find a local branch or tag of that name first.
 tip() { git rev-parse --verify "refs/remotes/$1^{commit}"; }
 
-release_tags() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1; }
+# Upstream's releases get their own refs, so a local tag that is missing, moved or made up cannot set the version.
+releases=refs/fork/upstream-releases
+fetch_releases() { git fetch --quiet --no-tags --prune upstream "+refs/tags/v*:$releases/v*"; }
+newest_release() { # <sha>
+  git for-each-ref --merged "$1" --format='%(refname:lstrip=3)' "$releases" | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p' | sort -V | tail -n 1
+}
 
 # The jobs fork.yml runs on a sync branch, named as GitHub names them. The suites come from the commit itself.
 full_run_jobs() { # <sha>
@@ -78,7 +83,7 @@ archive_tag() { # <sha>
 
 # The commit of upstream's that ours are stacked on: a release, or a commit of upstream/main.
 upstream_base() { # <sha> <newest release it contains>
-  git merge-base "$1" "$2" "$upstream_main"
+  git merge-base "$1" "$releases/$2" "$upstream_main"
 }
 
 # Without --no-follow-tags, push.followTags adds local annotated tags, and a release tag among them deploys.
@@ -97,16 +102,17 @@ case "${args[0]:-}" in
     branch="${args[1]}"
     old="$(git rev-parse --verify "${args[2]}^{commit}")"
     git fetch --quiet --no-tags origin '+refs/heads/downstream:refs/remotes/origin/downstream' '+refs/heads/main:refs/remotes/origin/main' "+refs/heads/$branch:refs/remotes/origin/$branch"
-    git fetch --quiet --no-tags upstream '+refs/heads/main:refs/remotes/upstream/main' '+refs/tags/v*:refs/tags/v*'
+    git fetch --quiet --no-tags upstream '+refs/heads/main:refs/remotes/upstream/main'
+    fetch_releases
     new="$(tip "origin/$branch")"
     downstream="$(tip origin/downstream)"
     main="$(tip origin/main)"
     upstream_main="$(tip upstream/main)"
     [[ "$downstream" == "$old" ]] || die "downstream moved to ${downstream:0:9}; rebase the new commits onto $branch first"
-    base="$(git tag --merged "$new" | release_tags)"
+    base="$(newest_release "$new")"
     [[ -n "$base" ]] || die "$branch does not contain an upstream release"
-    [[ -z "$(git rev-list --merges "$new" "^$base" "^$upstream_main")" ]] || die "$branch has merge commits of its own"
-    old_base="$(upstream_base "$old" "$(git tag --merged "$old" | release_tags)")"
+    [[ -z "$(git rev-list --merges "$new" "^$releases/$base" "^$upstream_main")" ]] || die "$branch has merge commits of its own"
+    old_base="$(upstream_base "$old" "$(newest_release "$old")")"
     new_base="$(upstream_base "$new" "$base")"
     if [[ "${args[0]}" == cleanup ]]; then
       [[ "$new_base" == "$old_base" ]] || die "$branch is on a different upstream base (${new_base:0:9}, not ${old_base:0:9}); land it with sync"
@@ -116,7 +122,7 @@ case "${args[0]:-}" in
     fi
     jobs="$(full_run_jobs "$new")"
     require_passed "$new" "$branch" "$jobs"
-    echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$base" "^$upstream_main") commits of ours on $base"
+    echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$releases/$base" "^$upstream_main") commits of ours on $base"
     archive="$(archive_tag "$old")"
     echo "old downstream: $archive"
     refs=("--force-with-lease=refs/heads/downstream:$old")
@@ -128,8 +134,9 @@ case "${args[0]:-}" in
   release)
     [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 64; }
     git fetch --quiet --no-tags origin '+refs/heads/downstream:refs/remotes/origin/downstream'
+    fetch_releases
     sha="$(tip origin/downstream)"
-    base="$(git tag --merged "$sha" | release_tags)"
+    base="$(newest_release "$sha")"
     [[ -n "$base" ]] || die "downstream does not contain an upstream release"
     tags="$(git ls-remote --tags origin "refs/tags/$base-prateek.*")"
     if grep -q "^$sha" <<<"$tags"; then die "downstream is already released"; fi

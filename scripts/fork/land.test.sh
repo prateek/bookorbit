@@ -123,6 +123,8 @@ ran "$new" "$sync" pull_request completed success "$checks"
 fails "downstream moved" sync "$sync" v1.0.0 --push
 git switch -qc prateek/sync-merge "$old"; git merge -q --no-edit v1.1.0; git push -q origin prateek/sync-merge
 fails "merge commits" sync prateek/sync-merge "$old" --push
+git push -q origin "$(git commit-tree -m unrelated "$old^{tree}"):refs/heads/prateek/sync-unrelated"
+fails "does not contain an upstream release" sync prateek/sync-unrelated "$old" --push
 
 # A push and a background fetch while the checks are read must not renew the leases.
 other="$(git commit-tree -p "$old" -m other "$old^{tree}")"
@@ -149,6 +151,8 @@ expect "$(tags)" "$archive"
 expect "$(remote downstream)" "$new"
 expect "$(remote main)" "$(git rev-parse main)"
 
+# The version comes from upstream's tags, whatever the local ones say.
+git tag -d v1.1.0 >/dev/null; git tag v9.9.9 v1.0.0
 fails "on downstream has not passed (no run)" release --push
 ran "$new" downstream push completed success "$checks"
 before="$(state)"
@@ -164,6 +168,8 @@ expect "$(state)" "$before"
 expect "$(remote v1.1.0-prateek.1)" "$new"
 expect "$(tags)" "$archive v1.1.0-prateek.1"
 fails "already released" release --push
+
+git tag v1.1.0 "$new~1"
 
 # A squash merge keeps the content and changes the SHA, so the branch's run does not count.
 git switch -q "$sync"; commit ours-2; git push -q origin "$sync"
