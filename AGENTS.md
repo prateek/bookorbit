@@ -7,6 +7,7 @@ This checkout is `prateek/bookorbit`, a downstream fork of `bookorbit/bookorbit`
 - Put a feature in its own directory and connect it through the smallest seam, usually one import and one call. Reuse upstream's endpoints, services and types before adding any; a schema change needs Prateek's go-ahead.
 - Never reformat, reorder or tidy an upstream file in passing. Extend upstream types with optional fields and put new tests in new files.
 - One commit is one logical change with its tests, buildable on its own; stage a shared file's hunks per commit with `git add -p`. Fork-only changes use the `fork` scope.
+- When a change adds, reshapes or removes something the fork carries, update its entry in [FORK-CHANGES.md](FORK-CHANGES.md).
 
 Read [FORK.md](FORK.md) before rebasing `downstream`, changing the database schema, sending a change upstream, or editing CI.
 
