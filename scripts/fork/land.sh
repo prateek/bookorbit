@@ -78,12 +78,13 @@ upstream_base() { # <sha> <newest release it contains>
   git merge-base "$1" "$2" upstream/main
 }
 
+# Without --no-follow-tags, push.followTags adds local annotated tags, and a release tag among them deploys.
 run_push() {
   if [[ "$push" == true ]]; then
-    git push "$@"
+    git push --no-follow-tags "$@"
   else
     echo "Dry run. With --push this runs:"
-    echo "  git push $*"
+    echo "  git push --no-follow-tags $*"
   fi
 }
 

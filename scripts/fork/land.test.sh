@@ -29,7 +29,12 @@ else
   jq -c --argjson id "${id%%/*}" '.[] | select(.databaseId == $id) | .jobs | range(0; length; 2) as $i | {jobs: .[$i:$i + 2]}' "$RUNS" | jq -r "$query"
 fi
 G
-chmod +x "$root/bin/gh"
+cat >"$root/bin/land" <<L
+#!/usr/bin/env bash
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.followTags GIT_CONFIG_VALUE_0=true exec "$land" "\$@"
+L
+chmod +x "$root/bin/gh" "$root/bin/land"
+land="$root/bin/land"
 export PATH="$root/bin:$PATH" RUNS="$root/runs.json"
 checks='Checks (server),Checks (client)'
 app='e2e (app; App; 30) / E2E - App'
@@ -57,6 +62,7 @@ git remote add origin ../origin.git
 git remote add upstream ../upstream.git
 commit() { echo "$1" >"$1"; git add "$1"; git commit -qm "$1"; }
 remote() { git -C ../origin.git rev-parse "$1"; }
+tags() { git -C ../origin.git tag | tr '\n' ' ' | sed 's/ $//'; }
 state() { git -C ../origin.git for-each-ref; }
 
 fails() { # <expected message> <land.sh arguments>...
@@ -76,6 +82,7 @@ M
 git add scripts
 commit upstream-1; git tag v1.0.0; git push -q upstream main v1.0.0; git push -q origin main
 git switch -qc downstream; commit ours-1; git push -q origin downstream; old="$(git rev-parse HEAD)"
+git tag -a -m 'never released' v1.0.0-prateek.42
 git switch -q main; commit upstream-2; git tag v1.1.0; commit upstream-3; git push -q upstream main v1.1.0
 sync=prateek/sync-v1.1.0
 git switch -qc "$sync" v1.1.0; git cherry-pick "$old" >/dev/null; git push -q origin "$sync"
@@ -119,6 +126,7 @@ fails "rejected" sync "$sync" "$old" --push
 git push -q origin ":refs/tags/$archive"
 "$land" sync "$sync" "$old" --push >/dev/null 2>&1
 expect "$(remote "$archive")" "$old"
+expect "$(tags)" "$archive"
 expect "$(remote downstream)" "$new"
 expect "$(remote main)" "$(git rev-parse main)"
 
@@ -129,6 +137,7 @@ before="$(state)"
 expect "$(state)" "$before"
 "$land" release --push >/dev/null 2>&1
 expect "$(remote v1.1.0-prateek.1)" "$new"
+expect "$(tags)" "$archive v1.1.0-prateek.1"
 fails "already released" release --push
 
 # A squash merge keeps the content and changes the SHA, so the branch's run does not count.

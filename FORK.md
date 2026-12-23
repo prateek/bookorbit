@@ -38,15 +38,16 @@ git remote add upstream https://github.com/bookorbit/bookorbit.git
 git config rerere.enabled true
 git config gc.rerereResolved 730
 git config gc.rerereUnresolved 90
+git config push.followTags false
 ```
 
-By default Git drops a resolution that has gone unused for 60 days and an unfinished one after 15, which can fall between two syncs. The cache is `rr-cache` in the clone's Git directory and no push carries it, so back it up, and copy it into a new clone.
+By default Git drops a resolution that has gone unused for 60 days and an unfinished one after 15, which can fall between two syncs. The cache is `rr-cache` in the clone's Git directory and no push carries it, so back it up, and copy it into a new clone. `push.followTags` stays off because pushing a branch would otherwise take local release tags along, and those deploy.
 
 The examples below use `v3.14.0`.
 
 1. Run `scripts/fork/upstream-status.sh`; it also fetches upstream's tags. To ship upstream fixes that no release carries yet, use `upstream/main` as the base and keep the newest release's version in the tag.
 2. Branch from `downstream` and note its commit, which landing needs: `git switch --no-track -c prateek/sync-v3.14.0 origin/downstream && git rev-parse HEAD`. CI recognizes a sync by the `prateek/sync-` prefix. Copy the scripts out with `cp -R scripts/fork/. /tmp/bookorbit-fork`: the rebase takes them out of the working tree until it replays the commit that adds them.
-3. [Fold follow-up commits](#fold-follow-up-commits) while still on the old base, so each conflict comes up once and in the commit that owns the code. Then push the result where a reviewer can fetch it, `git push origin HEAD:refs/heads/prateek/folded-v3.14.0`, which starts no CI. Delete that branch after landing.
+3. [Fold follow-up commits](#fold-follow-up-commits) while still on the old base, so each conflict comes up once and in the commit that owns the code. Then push the result where a reviewer can fetch it, `git push --no-follow-tags origin HEAD:refs/heads/prateek/folded-v3.14.0`, which starts no CI. Delete that branch after landing.
 4. Run `git -c merge.conflictStyle=zdiff3 rebase v3.14.0` and, once it stops for the first time, `pnpm install`. At each stop:
    - Review every resolution rerere replays against upstream's current code.
    - Keep our behavior, rebuilt on what upstream has now. Drop a commit only when upstream ships the same thing, and record it for the PR.
@@ -92,7 +93,7 @@ A release tags `downstream` as `v<upstream-version>-prateek.<n>`, where `<n>` st
 1. Get a full CI run on the exact commit. A push to `downstream` runs only the checks, and a squash or rebase merge gives the commit a new SHA that the PR's runs do not cover. Unless a sync or cleanup just landed this commit, push it to a throwaway sync branch and wait for the run to pass:
 
    ```sh
-   git push origin "$(git rev-parse origin/downstream):refs/heads/prateek/sync-release-<version>"
+   git push --no-follow-tags origin "$(git rev-parse origin/downstream):refs/heads/prateek/sync-release-<version>"
    ```
 
    Delete the branch after the release.
