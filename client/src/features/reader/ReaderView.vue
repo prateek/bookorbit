@@ -23,7 +23,7 @@ import { useReaderSettings, type ReaderSettingsScope } from './shared/composable
 import { useSeriesNextBook } from './shared/composables/useSeriesNextBook'
 import { canShowEndCard, isEndCardVisible, useEndCardRequest } from './shared/composables/useEndCardRequest'
 import { finishChapter, handOffToNextChapter, useEndCardReadState, type FinishChapterSteps } from './shared/composables/useEndCardReadState'
-import { primarySeriesId, useReaderBack } from './shared/composables/useReaderBack'
+import { primarySeriesId } from './shared/composables/useReaderBack'
 import { readerModeOf, useReaderTracking } from './shared/composables/useReaderTracking'
 import { useCustomFonts } from './epub/composables/useCustomFonts'
 import { useVisibility } from './shared/composables/useVisibility'
@@ -37,7 +37,6 @@ import { useToc } from './epub/composables/useToc'
 import { useSearch, type FoliateView } from './epub/composables/useSearch'
 import { useReaderSelection } from './epub/composables/useReaderSelection'
 import { useReaderSidebarPin } from './epub/composables/useReaderSidebarPin'
-import { sidebarHandedOffPinned, sidebarHandoffState } from './series-nav/sidebar-handoff'
 import { useReaderKeyboardShortcuts } from './epub/composables/useReaderKeyboardShortcuts'
 import { usePhoneSideMarginRefresh } from './layout/usePhoneSideMargin'
 import { useFoliateTts } from '@/features/tts/composables/useFoliateTts'
@@ -64,7 +63,7 @@ import ReaderSearchPanel from './epub/components/ReaderSearchPanel.vue'
 import NoteDialog from './shared/components/NoteDialog.vue'
 import NextChapterCard from './shared/components/NextChapterCard.vue'
 import SeriesChapterPanel from './series-nav/SeriesChapterPanel.vue'
-import { chapterPanelSeriesId, readerRouteForChapter, type SeriesChapterTarget } from './series-nav/series-chapter-panel'
+import { useReaderSeriesNav } from './series-nav/useReaderSeriesNav'
 import DictionaryPopover from './epub/components/DictionaryPopover.vue'
 import TranslationPopover from './epub/components/TranslationPopover.vue'
 import TranslationSheet from './epub/components/TranslationSheet.vue'
@@ -218,10 +217,6 @@ const { results: searchResults, isSearching, search: doSearch, clear: clearSearc
 
 const selection = useReaderSelection()
 const { canPinSidebar, isSidebarPinned, setSidebarPinned, toggleSidebarPinned, shouldCloseAfterNavigation } = useReaderSidebarPin(fileId)
-if (sidebarHandedOffPinned()) {
-  setSidebarPinned(true)
-  showSidebar.value = true
-}
 
 function toggleSidebar() {
   showSidebar.value = !showSidebar.value
@@ -230,6 +225,17 @@ function toggleSidebar() {
 function closeSidebar() {
   showSidebar.value = false
 }
+
+const { goBack, panelSeriesId, openChapter, openChapterFromPanel } = useReaderSeriesNav({
+  bookId,
+  book: bookMeta,
+  chapters,
+  showSidebar,
+  isSidebarPinned,
+  setSidebarPinned,
+  isLoading: () => readerLoading.value,
+  canNavigate: canRunManualNavigation,
+})
 
 function toggleSearch() {
   showSearch.value = !showSearch.value
@@ -363,11 +369,6 @@ const pageChromeStyle = computed(() => readerChromeThemeStyle(activeMode.value))
 
 function cycleFooterRight() {
   void applyUpdate({ footerRight: runningText.nextFooterRight() })
-}
-const { goBack, handoffState } = useReaderBack(bookId, () => bookMeta.value)
-
-function chapterHandoffState() {
-  return { ...handoffState(), ...sidebarHandoffState(showSidebar.value, isSidebarPinned.value) }
 }
 
 const {
@@ -1079,12 +1080,6 @@ const readState = useEndCardReadState(bookId)
 const { markedRead } = readState
 const readerLoading = computed(() => setupPending.value || loading.value)
 const readerError = computed(() => (readerLoading.value ? null : (setupError.value ?? error.value)))
-const panelSeriesId = computed(() => (readerLoading.value ? null : chapterPanelSeriesId(chapters.value, primarySeriesId(bookMeta.value))))
-
-function openSeriesChapter(target: SeriesChapterTarget) {
-  if (!canRunManualNavigation()) return
-  void router.replace(readerRouteForChapter(target, chapterHandoffState()))
-}
 
 /** Offline, custom fonts and synced settings fall back to what this device already has. */
 function tolerateUnreachable(reason: unknown) {
@@ -1130,10 +1125,6 @@ async function setupReader() {
 async function handleRetry() {
   await progress.flush()
   await setupReader()
-}
-
-function handleBack() {
-  goBack()
 }
 
 const BOOK_REFRESH_WAIT_MS = 4_000
@@ -1307,7 +1298,7 @@ async function handleOpenNextChapter() {
   try {
     await handOffToNextChapter({
       ...finishChapterSteps,
-      open: () => router.replace(readerRouteForChapter(target, chapterHandoffState())),
+      open: () => openChapter(target),
       onMarkFailed: () => toast.error(t('reader.endCard.markFailed')),
     })
   } finally {
@@ -1707,7 +1698,7 @@ onUnmounted(() => {
         class="transition-all duration-300 motion-reduce:transition-none"
         :class="showReaderHeader ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-full pointer-events-none'"
         :inert="!showReaderHeader"
-        @back="handleBack"
+        @back="goBack"
         @toggleSidebar="toggleSidebar"
         @toggleSearch="toggleSearch"
         @toggleBookmark="handleToggleBookmark"
@@ -1758,7 +1749,7 @@ onUnmounted(() => {
               type="button"
               class="inline-flex h-11 min-w-24 items-center justify-center gap-1.5 rounded-lg border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
               data-testid="reader-error-back"
-              @click="handleBack"
+              @click="goBack"
             >
               <ArrowLeft :size="16" aria-hidden="true" />
               {{ t('reader.header.goBack') }}
@@ -2124,7 +2115,7 @@ onUnmounted(() => {
       @toggleExpand="toggleExpand"
     >
       <template v-if="panelSeriesId !== null" #chapters>
-        <SeriesChapterPanel :series-id="panelSeriesId" :book-id="bookId" :navigation-locked="isNavigationLocked" @open="openSeriesChapter" />
+        <SeriesChapterPanel :series-id="panelSeriesId" :book-id="bookId" :navigation-locked="isNavigationLocked" @open="openChapterFromPanel" />
       </template>
     </ReaderSidebar>
 
