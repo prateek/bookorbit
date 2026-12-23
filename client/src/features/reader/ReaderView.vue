@@ -20,10 +20,7 @@ import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import ReaderStatusBar from './shared/status-bar/ReaderStatusBar.vue'
 import { isIosHomeScreenApp } from './shared/status-bar/home-screen'
 import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
-import { useSeriesNextBook } from './shared/composables/useSeriesNextBook'
-import { canShowEndCard, isEndCardVisible, useEndCardRequest } from './shared/composables/useEndCardRequest'
-import { finishChapter, handOffToNextChapter, useEndCardReadState, type FinishChapterSteps } from './shared/composables/useEndCardReadState'
-import { primarySeriesId } from './shared/composables/useReaderBack'
+import { useEndCard } from './shared/composables/useEndCard'
 import { readerModeOf, useReaderTracking } from './shared/composables/useReaderTracking'
 import { useCustomFonts } from './epub/composables/useCustomFonts'
 import { useVisibility } from './shared/composables/useVisibility'
@@ -61,7 +58,7 @@ import NewerPositionDialog from './epub/components/NewerPositionDialog.vue'
 import SelectionPopup from './epub/components/SelectionPopup.vue'
 import ReaderSearchPanel from './epub/components/ReaderSearchPanel.vue'
 import NoteDialog from './shared/components/NoteDialog.vue'
-import NextChapterCard from './shared/components/NextChapterCard.vue'
+import ReaderEndCard from './shared/components/ReaderEndCard.vue'
 import SeriesChapterPanel from './series-nav/SeriesChapterPanel.vue'
 import { useReaderSeriesNav } from './series-nav/useReaderSeriesNav'
 import DictionaryPopover from './epub/components/DictionaryPopover.vue'
@@ -237,6 +234,17 @@ const { goBack, panelSeriesId, openChapter, openChapterFromPanel } = useReaderSe
   canNavigate: canRunManualNavigation,
 })
 
+const endCard = useEndCard({
+  bookId,
+  enabled: !isSpecializedReader,
+  book: bookMeta,
+  progress,
+  trackingEnabled,
+  endSession,
+  isBusy: () => readerLoading.value || !!readerError.value || isNavigationLocked.value || showTapZones.value,
+  openChapter,
+})
+
 function toggleSearch() {
   showSearch.value = !showSearch.value
 }
@@ -337,7 +345,6 @@ function handleTranslate() {
 }
 
 const initialNavigationPending = ref(true)
-const { nextBook, unreadAfter, load: loadNextBook } = useSeriesNextBook('epub')
 if (!isAudioFormat && !isPdfFormat && !isComicFormat) useReaderThemeColor(() => (shouldApplyStyles.value ? activeMode.value.bg : null))
 
 const runningText = useRunningText({
@@ -350,7 +357,7 @@ const runningText = useRunningText({
   chapterFraction: sectionFraction,
   bookFraction: fraction,
   minutesLeftInChapter: computed(() => (sectionFraction.value !== null ? pace.minutesAtPace(timeSection.value) : null)),
-  unreadAfter,
+  unreadAfter: endCard.unreadAfter,
   onFootTap: cycleFooterRight,
 })
 
@@ -862,7 +869,7 @@ function onRelocateHandler(detail: RelocateDetail) {
   if (trackingEnabled.value && !isTtsActive.value && !mediaOverlay.isActive.value) pace.record(progress.timeTotal.value)
   onActivity()
   wakeLock.notifyActivity()
-  updateAtBookEnd()
+  endCard.onRelocate(getRenderer())
   bookmarks.setCfi(detail?.cfi ?? null)
   toc.setActiveHref(detail?.tocItem?.href ?? '')
   runningText.render(getRenderer())
@@ -963,10 +970,6 @@ function onMiddleTapHandler() {
   handleMiddleTap()
 }
 
-function onPastEndHandler() {
-  endCard.request()
-}
-
 function canRunManualNavigation(): boolean {
   if (initialNavigationPending.value) return false
 
@@ -1019,7 +1022,7 @@ const {
   onMiddleTapHandler,
   onChapterLoadHandler,
   canRunManualNavigation,
-  onPastEndHandler,
+  endCard.request,
 )
 
 watch(hasMediaOverlay, (available) => {
@@ -1076,8 +1079,6 @@ onUnmounted(clearFoliateSource)
 // leave a blank page, and any failure there, which would otherwise leave nothing at all.
 const setupPending = ref(!isSpecializedReader)
 const setupError = ref<string | null>(null)
-const readState = useEndCardReadState(bookId)
-const { markedRead } = readState
 const readerLoading = computed(() => setupPending.value || loading.value)
 const readerError = computed(() => (readerLoading.value ? null : (setupError.value ?? error.value)))
 
@@ -1085,16 +1086,6 @@ const readerError = computed(() => (readerLoading.value ? null : (setupError.val
 function tolerateUnreachable(reason: unknown) {
   if (!isServerUnreachable(reason)) throw reason
 }
-
-watch(
-  bookMeta,
-  (book) => {
-    if (!book || isSpecializedReader) return
-    readState.sync(book.readStatus?.status)
-    void loadNextBook(primarySeriesId(book), bookId)
-  },
-  { immediate: true },
-)
 
 onMounted(() => {
   // Specialized readers own their own progress/settings/loading lifecycle.
@@ -1235,86 +1226,6 @@ async function openReader() {
       await nextTick()
       applySavedTtsResumeHighlight()
     }
-  }
-}
-
-// ── End of book ────────────────────────────────────────────────────────────────
-// A web serial is one file per chapter, so the end of the book is the end of the chapter: offer the
-// next one in the series and an explicit "Mark as read".
-const endCard = useEndCardRequest()
-const markingRead = ref(false)
-const openingNext = ref(false)
-const END_FRACTION = 0.9999
-
-const showEndCard = computed(() =>
-  isEndCardVisible({
-    requested: endCard.requested.value,
-    readerBusy: readerLoading.value || !!readerError.value || isNavigationLocked.value || showTapZones.value,
-    tracking: trackingEnabled.value,
-    hasNextBook: nextBook.value !== null,
-  }),
-)
-
-const endCardAvailable = computed(() => canShowEndCard({ tracking: trackingEnabled.value, hasNextBook: nextBook.value !== null }))
-
-type EndAwareRenderer = FoliateRenderer & { atEnd?: boolean; scrolled?: boolean }
-
-function updateAtBookEnd() {
-  const renderer = getRenderer() as EndAwareRenderer | null
-  // The paginator knows exactly when the last page is showing; in scrolled flow (and for renderers
-  // without `atEnd`) the reported fraction reaches 1 at the bottom of the last section.
-  const reachedEnd = renderer && !renderer.scrolled && typeof renderer.atEnd === 'boolean' ? renderer.atEnd : fraction.value >= END_FRACTION
-  endCard.syncAtEnd(reachedEnd, { scrolled: renderer?.scrolled === true })
-}
-
-watch(
-  () => endCard.requested.value,
-  (requested) => {
-    if (requested) void progress.flush().then(readState.refresh)
-  },
-)
-
-const caughtUpSince = computed(() => (unreadAfter.value === 0 ? (bookMeta.value?.addedAt ?? null) : null))
-
-function dismissEndCard() {
-  endCard.dismiss()
-}
-
-const finishChapterSteps: FinishChapterSteps = {
-  saveEndPosition: () => {
-    progress.percentage.value = 100
-    return progress.save()
-  },
-  endSession,
-  isRead: () => markedRead.value,
-  canMarkRead: () => trackingEnabled.value,
-  markRead: readState.markRead,
-}
-
-async function handleOpenNextChapter() {
-  const target = nextBook.value
-  if (!target || openingNext.value) return
-  openingNext.value = true
-  try {
-    await handOffToNextChapter({
-      ...finishChapterSteps,
-      open: () => openChapter(target),
-      onMarkFailed: () => toast.error(t('reader.endCard.markFailed')),
-    })
-  } finally {
-    openingNext.value = false
-  }
-}
-
-async function handleMarkRead() {
-  if (markingRead.value || markedRead.value) return
-  markingRead.value = true
-  try {
-    await finishChapter(finishChapterSteps)
-  } catch {
-    toast.error(t('reader.endCard.markFailed'))
-  } finally {
-    markingRead.value = false
   }
 }
 
@@ -2062,33 +1973,16 @@ onUnmounted(() => {
         :scrolledText="isScrolledText"
         :informationDisplay="state.informationDisplay"
         :navigationLocked="isNavigationLocked"
-        :endCardAvailable="endCardAvailable"
+        :endCardAvailable="endCard.available.value"
         class="transition-all duration-300 motion-reduce:transition-none"
         :class="footerVisible && !showTapZones ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-full pointer-events-none'"
         @prevSection="navigatePreviousSection"
         @nextSection="navigateNextSection"
-        @pastEnd="onPastEndHandler"
+        @pastEnd="endCard.request"
         @seek="navigateToFraction"
       />
 
-      <div
-        v-if="showEndCard"
-        class="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-[45] flex justify-center px-3"
-        :style="pageChromeStyle"
-      >
-        <NextChapterCard
-          class="pointer-events-auto"
-          :next-book="nextBook"
-          :caught-up-since="caughtUpSince"
-          :marked-read="markedRead"
-          :peek="!trackingEnabled"
-          :marking-read="markingRead"
-          :opening-next="openingNext"
-          @open-next="handleOpenNextChapter"
-          @mark-read="handleMarkRead"
-          @dismiss="dismissEndCard"
-        />
-      </div>
+      <ReaderEndCard :end-card="endCard" :style="pageChromeStyle" />
     </div>
 
     <ReaderSidebar
