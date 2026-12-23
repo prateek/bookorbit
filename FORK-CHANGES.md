@@ -135,10 +135,10 @@ Prateek's library holds web serials with one EPUB per chapter. Each chapter beco
 
 ### Offline reading
 
-- **What:** Books download to the device and open without the server. Progress, highlights and bookmarks go to a local copy first and sync later.
+- **What:** Books download to the device and open without the server. Progress, highlights and bookmarks go to a local copy first and sync later. The reader recognizes a place its own queue delivered, narration included, and offers only what another tab or device saved.
 - **Why:** Reading on a plane, and page turns that never wait for the network.
 - **Upstream:** [Issue 231](https://github.com/bookorbit/bookorbit/issues/231) asks for it. It is large, so upstream would have to agree on the design first.
-- **Drop when:** Upstream's web app reads offline and syncs all three. Deliver every queued change before switching.
+- **Drop when:** Upstream's web app reads offline and syncs all three. Deliver every queued change before switching, and check that theirs also tells the reader's own late delivery from another device's progress.
 
 ## Server and tools
 
