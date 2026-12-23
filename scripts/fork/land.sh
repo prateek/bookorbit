@@ -36,6 +36,9 @@ done
 cd "$(git rev-parse --show-toplevel)"
 repo="${FORK_REPO:-prateek/bookorbit}"
 
+# A short name such as origin/downstream would find a local branch or tag of that name first.
+tip() { git rev-parse --verify "refs/remotes/$1^{commit}"; }
+
 release_tags() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1; }
 
 # The jobs fork.yml runs on a sync branch, named as GitHub names them. The suites come from the commit itself.
@@ -75,7 +78,7 @@ archive_tag() { # <sha>
 
 # The commit of upstream's that ours are stacked on: a release, or a commit of upstream/main.
 upstream_base() { # <sha> <newest release it contains>
-  git merge-base "$1" "$2" upstream/main
+  git merge-base "$1" "$2" "$upstream_main"
 }
 
 # Without --no-follow-tags, push.followTags adds local annotated tags, and a release tag among them deploys.
@@ -95,11 +98,14 @@ case "${args[0]:-}" in
     old="$(git rev-parse --verify "${args[2]}^{commit}")"
     git fetch --quiet --no-tags origin '+refs/heads/downstream:refs/remotes/origin/downstream' '+refs/heads/main:refs/remotes/origin/main' "+refs/heads/$branch:refs/remotes/origin/$branch"
     git fetch --quiet --no-tags upstream '+refs/heads/main:refs/remotes/upstream/main' '+refs/tags/v*:refs/tags/v*'
-    new="$(git rev-parse "origin/$branch")"
-    [[ "$(git rev-parse origin/downstream)" == "$old" ]] || die "downstream moved to $(git rev-parse --short origin/downstream); rebase the new commits onto $branch first"
+    new="$(tip "origin/$branch")"
+    downstream="$(tip origin/downstream)"
+    main="$(tip origin/main)"
+    upstream_main="$(tip upstream/main)"
+    [[ "$downstream" == "$old" ]] || die "downstream moved to ${downstream:0:9}; rebase the new commits onto $branch first"
     base="$(git tag --merged "$new" | release_tags)"
     [[ -n "$base" ]] || die "$branch does not contain an upstream release"
-    [[ -z "$(git rev-list --merges "$new" "^$base" ^upstream/main)" ]] || die "$branch has merge commits of its own"
+    [[ -z "$(git rev-list --merges "$new" "^$base" "^$upstream_main")" ]] || die "$branch has merge commits of its own"
     old_base="$(upstream_base "$old" "$(git tag --merged "$old" | release_tags)")"
     new_base="$(upstream_base "$new" "$base")"
     if [[ "${args[0]}" == cleanup ]]; then
@@ -110,19 +116,19 @@ case "${args[0]:-}" in
     fi
     jobs="$(full_run_jobs "$new")"
     require_passed "$new" "$branch" "$jobs"
-    echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$base" ^upstream/main) commits of ours on $base"
+    echo "downstream: ${old:0:9} -> ${new:0:9}, $(git rev-list --count "$new" "^$base" "^$upstream_main") commits of ours on $base"
     archive="$(archive_tag "$old")"
     echo "old downstream: $archive"
     refs=("--force-with-lease=refs/heads/downstream:$old")
-    [[ "${args[0]}" == cleanup ]] || refs+=("--force-with-lease=refs/heads/main:$(git rev-parse origin/main)")
+    [[ "${args[0]}" == cleanup ]] || refs+=("--force-with-lease=refs/heads/main:$main")
     refs+=(origin "$new:refs/heads/downstream" "$old:refs/tags/$archive")
-    [[ "${args[0]}" == cleanup ]] || refs+=("$(git rev-parse upstream/main):refs/heads/main")
+    [[ "${args[0]}" == cleanup ]] || refs+=("$upstream_main:refs/heads/main")
     run_push --atomic "${refs[@]}"
     ;;
   release)
     [[ ${#args[@]} -eq 1 ]] || { usage >&2; exit 64; }
     git fetch --quiet --no-tags origin '+refs/heads/downstream:refs/remotes/origin/downstream'
-    sha="$(git rev-parse origin/downstream)"
+    sha="$(tip origin/downstream)"
     base="$(git tag --merged "$sha" | release_tags)"
     [[ -n "$base" ]] || die "downstream does not contain an upstream release"
     tags="$(git ls-remote --tags origin "refs/tags/$base-prateek.*")"
@@ -133,6 +139,8 @@ case "${args[0]:-}" in
     require_passed "$sha" downstream $'Checks (server)\nChecks (client)'
     require_passed "$sha" 'prateek/sync-*' "$jobs"
     echo "$tag -> ${sha:0:9} $(git log -1 --format=%s "$sha")"
+    remote="$(git ls-remote origin refs/heads/downstream | cut -f 1)"
+    [[ "$remote" == "$sha" ]] || die "downstream moved to ${remote:0:9} during the checks; run this again"
     run_push origin "$sha:refs/tags/$tag"
     ;;
   *) usage >&2; exit 64 ;;

@@ -21,6 +21,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ -n "${GH_HOOK:-}" ]; then eval "$GH_HOOK"; fi
 if [ "$verb" = "run list" ]; then
   [ -z "${GH_ANY_COMMIT:-}" ] || commit=""
   jq --arg commit "$commit" --argjson limit "$limit" '[.[] | select($commit == "" or .headSha == $commit)][:$limit]' "$RUNS" | jq -r "$query"
@@ -93,6 +94,12 @@ ran "$new" "$sync" push completed failure "$full"
 fails "has not passed" sync "$sync" "$old" --push
 ran "$new" "$sync" push in_progress "" "$full"
 fails "has not passed" sync "$sync" "$old" --push
+# Local branches and tags that share a name with a remote-tracking branch are not what gets landed.
+for name in origin/downstream origin/main "origin/$sync" upstream/main; do
+  git branch -q "$name" v1.0.0
+  git tag "$name" v1.0.0
+done
+
 # Every job of a full run has to be there and have passed, whatever the run as a whole says.
 for job in Image 'Checks (server)' 'Checks (client)' "$app" "$sync_suite"; do
   rest=",$full,"; rest="${rest/",$job,"/,}"; rest="${rest#,}"; rest="${rest%,}"
@@ -117,6 +124,18 @@ fails "downstream moved" sync "$sync" v1.0.0 --push
 git switch -qc prateek/sync-merge "$old"; git merge -q --no-edit v1.1.0; git push -q origin prateek/sync-merge
 fails "merge commits" sync prateek/sync-merge "$old" --push
 
+# A push and a background fetch while the checks are read must not renew the leases.
+other="$(git commit-tree -p "$old" -m other "$old^{tree}")"
+for name in downstream main; do
+  tip="$(remote "$name")"
+  if GH_HOOK="git push -qf --no-follow-tags origin $other:refs/heads/$name; git fetch -q origin" "$land" sync "$sync" "$old" --push >out 2>&1; then
+    echo "landed over a push to $name" >&2; exit 1
+  fi
+  grep -q "stale info" out || { cat out >&2; exit 1; }
+  expect "$(remote "$name")" "$other"
+  git push -qf --no-follow-tags origin "$tip:refs/heads/$name"
+done
+
 before="$(state)"
 "$land" sync "$sync" "$old" >/dev/null
 expect "$(state)" "$before"
@@ -133,6 +152,12 @@ expect "$(remote main)" "$(git rev-parse main)"
 fails "on downstream has not passed (no run)" release --push
 ran "$new" downstream push completed success "$checks"
 before="$(state)"
+if GH_HOOK="git push -qf --no-follow-tags origin $old:refs/heads/downstream" "$land" release --push >out 2>&1; then
+  echo "released a commit that downstream had left" >&2; exit 1
+fi
+grep -q "during the checks" out || { cat out >&2; exit 1; }
+git push -qf --no-follow-tags origin "$new:refs/heads/downstream"
+expect "$(state)" "$before"
 "$land" release >/dev/null
 expect "$(state)" "$before"
 "$land" release --push >/dev/null 2>&1
