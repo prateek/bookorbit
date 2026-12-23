@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, RotateCw } from '@lucide/vue'
 import { useLocalStorage } from '@vueuse/core'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -20,6 +19,7 @@ import { useReaderThemeColor } from './shared/composables/useReaderThemeColor'
 import ReaderStatusBar from './shared/status-bar/ReaderStatusBar.vue'
 import { isIosHomeScreenApp } from './shared/status-bar/home-screen'
 import { useReaderSettings, type ReaderSettingsScope } from './shared/composables/useReaderSettings'
+import { tolerateUnreachable, useReaderSetup } from './shared/composables/useReaderSetup'
 import { useEndCard } from './shared/composables/useEndCard'
 import { readerModeOf, useReaderTracking } from './shared/composables/useReaderTracking'
 import { useCustomFonts } from './epub/composables/useCustomFonts'
@@ -58,6 +58,7 @@ import NewerPositionDialog from './epub/components/NewerPositionDialog.vue'
 import SelectionPopup from './epub/components/SelectionPopup.vue'
 import ReaderSearchPanel from './epub/components/ReaderSearchPanel.vue'
 import NoteDialog from './shared/components/NoteDialog.vue'
+import ReaderErrorActions from './shared/components/ReaderErrorActions.vue'
 import ReaderEndCard from './shared/components/ReaderEndCard.vue'
 import SeriesChapterPanel from './series-nav/SeriesChapterPanel.vue'
 import { useReaderSeriesNav } from './series-nav/useReaderSeriesNav'
@@ -74,7 +75,6 @@ import type { EpubReaderSettings, ReadStatus } from '@bookorbit/types'
 import { findMatchingCfiRange } from './epub/utils'
 import { getFormatGroup } from '@bookorbit/types'
 import { resolveReaderResumeTarget } from '@/lib/reading-checkpoint'
-import { isServerUnreachable } from '@/lib/api'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import { trackOpenedBook } from '@/features/offline/offline-session'
@@ -1075,49 +1075,6 @@ setAnnotationClickHandler(handleAnnotationClick)
 
 onUnmounted(clearFoliateSource)
 
-// Covers the work before foliate starts opening (fonts, progress, settings), which would otherwise
-// leave a blank page, and any failure there, which would otherwise leave nothing at all.
-const setupPending = ref(!isSpecializedReader)
-const setupError = ref<string | null>(null)
-const readerLoading = computed(() => setupPending.value || loading.value)
-const readerError = computed(() => (readerLoading.value ? null : (setupError.value ?? error.value)))
-
-/** Offline, custom fonts and synced settings fall back to what this device already has. */
-function tolerateUnreachable(reason: unknown) {
-  if (!isServerUnreachable(reason)) throw reason
-}
-
-onMounted(() => {
-  // Specialized readers own their own progress/settings/loading lifecycle.
-  if (isSpecializedReader) return
-
-  if (isTtsAvailable) void loadUserPreferences().catch(() => {})
-  void setupReader()
-})
-
-// Set once this setup run has the book on screen; a later failure (bookmarks, annotations) is not
-// worth covering a readable book with an error.
-let setupOpenedBook = false
-
-async function setupReader() {
-  setupPending.value = true
-  setupError.value = null
-  setupOpenedBook = false
-  try {
-    await openReader()
-  } catch (e) {
-    console.error('[ReaderView] setup failed', e)
-    if (!setupOpenedBook) setupError.value = e instanceof Error ? e.message : t('reader.failedToLoadBook')
-  } finally {
-    setupPending.value = false
-  }
-}
-
-async function handleRetry() {
-  await progress.flush()
-  await setupReader()
-}
-
 const BOOK_REFRESH_WAIT_MS = 4_000
 
 function delay(ms: number): Promise<void> {
@@ -1133,7 +1090,16 @@ function drawNewAnnotations() {
   addAnnotations(drawable.map((a) => ({ cfi: a.cfi, color: a.color, style: a.style })))
 }
 
-async function openReader() {
+const {
+  readerLoading,
+  readerError,
+  showOpenedBook,
+  retry: retrySetup,
+} = useReaderSetup({ bookLoading: loading, bookError: error, flushProgress: progress.flush }, async (isRetry) => {
+  if (isSpecializedReader) return
+
+  if (isTtsAvailable && !isRetry) void loadUserPreferences().catch(() => {})
+
   drawnAnnotationCfis.clear()
   await customFonts.fetchAllFonts().catch(tolerateUnreachable)
   await refreshFontFaces()
@@ -1179,9 +1145,7 @@ async function openReader() {
     mediaOverlayFragment: savedNarration?.fragment,
     mediaOverlaySectionIndex: savedNarration?.section,
   })
-  if (error.value) return
-  setupOpenedBook = true
-  setupPending.value = false
+  if (!showOpenedBook()) return
   setChapters(getChapters())
   sectionFractions.value = getSectionFractions()
   // Brings this book's highlights and bookmarks up to date from the server before drawing them,
@@ -1227,7 +1191,7 @@ async function openReader() {
       applySavedTtsResumeHighlight()
     }
   }
-}
+})
 
 const epubSetters: Record<string, (v: unknown) => void> = {
   fontSize: (v) => setFontSize(v as number),
@@ -1655,26 +1619,7 @@ onUnmounted(() => {
             {{ t('reader.failedToLoadBook') }}
           </p>
           <p class="text-xs text-muted-foreground break-words">{{ readerError }}</p>
-          <div class="mt-5 flex items-center justify-center gap-2">
-            <button
-              type="button"
-              class="inline-flex h-11 min-w-24 items-center justify-center gap-1.5 rounded-lg border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-              data-testid="reader-error-back"
-              @click="goBack"
-            >
-              <ArrowLeft :size="16" aria-hidden="true" />
-              {{ t('reader.header.goBack') }}
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-11 min-w-24 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/55"
-              data-testid="reader-error-retry"
-              @click="handleRetry"
-            >
-              <RotateCw :size="16" aria-hidden="true" />
-              {{ t('reader.retry') }}
-            </button>
-          </div>
+          <ReaderErrorActions @back="goBack" @retry="retrySetup" />
         </div>
       </div>
 
