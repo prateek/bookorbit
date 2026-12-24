@@ -170,6 +170,13 @@ Prateek's library holds web serials with one EPUB per chapter. Each chapter beco
 - **Upstream:** Could go upstream as it stands.
 - **Drop when:** Upstream's test no longer kills the worker on a timer.
 
+### A metadata cache test that ran into the sweep before it
+
+- **What:** In `metadata-cache.e2e-spec.ts`, `beforeEach` waits for the cache sweeper to go idle before it empties the table. Only the test changes.
+- **Why:** Saving settings starts a sweep that the settings test does not wait for. The sweep then deleted the rows of the next test, "clears one provider and then everything", and the suite needed reruns.
+- **Upstream:** Already there. Upstream's e4016c7f6 on `main`, newer than v3.13.0, adds the identical line, so there is nothing to send.
+- **Drop when:** The next sync whose release includes e4016c7f6. Take upstream's line and remove this entry.
+
 ### Fork maintenance
 
 - **What:** `fork.yml`, `scripts/fork/`, `FORK.md`, this file, `.github/README.md`, and the fork section of `AGENTS.md`.
