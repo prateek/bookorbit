@@ -163,6 +163,13 @@ Prateek's library holds web serials with one EPUB per chapter. Each chapter beco
 - **Upstream:** The missing-migration check could go upstream. Applying them out of order matters only to a fork.
 - **Drop when:** Upstream's Drizzle applies migrations by name; see [Migrations](FORK.md#migrations).
 
+### A story print test that waited for a dead worker
+
+- **What:** In `story-print.test.ts`, the fake worker dies once it has been given its task instead of 5 ms after the call. Only the test changes.
+- **Why:** `readStoryPrint` looks the file up before it listens to the worker. When that took longer than 5 ms, the test missed the death and timed out, which stopped a release.
+- **Upstream:** Could go upstream as it stands.
+- **Drop when:** Upstream's test no longer kills the worker on a timer.
+
 ### Fork maintenance
 
 - **What:** `fork.yml`, `scripts/fork/`, `FORK.md`, this file, `.github/README.md`, and the fork section of `AGENTS.md`.
